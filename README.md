@@ -30,7 +30,8 @@ see [ROG (Windows 11) setup](#rog-windows-11-setup).
 
 ## After a reboot — getting audio playing again
 
-Nothing on the Mac autostarts. The ROG's client does, via a scheduled task.
+Both machines autostart now — the Mac via LaunchAgents, the ROG via a
+scheduled task. This section is for restarting by hand.
 Run `./start.sh` from the repo root, or do it by hand:
 
 ```sh
@@ -58,22 +59,119 @@ Verify everything came up:
 ./status.sh
 ```
 
-Expect two connected clients, both on the `Spotify` stream. If a client sits
-on the wrong stream, `./status.sh --spotify` moves both to it.
+The Mac side runs as two **LaunchAgents**, so audio survives quitting
+Terminal.app and comes back at login. `./start.sh` (re)starts them; the
+menubar app does the same from the GUI.
 
-Stream states depend on what is playing:
+Getting this right took three attempts, and the reasons are worth recording:
 
-| Stream | State | Meaning |
+- **`nohup` is not enough.** It blocks SIGHUP but leaves the process in the
+  launching shell's process group.
+- **A new session/process group is not enough either.** macOS tracks a
+  **responsible process** chain separately from Unix process groups: anything
+  spawned from a terminal stays Terminal.app's responsibility and dies when
+  Terminal quits — even with `PPID 1`, its own PGID and no controlling tty.
+- **`launchctl submit` is not enough.** Those jobs come out scoped
+  `LimitLoadToSessionType = Aqua` with no `KeepAlive`, so they are still tied
+  to the GUI login session and are not restarted.
+
+Real agents in `~/Library/LaunchAgents` fix it. The plists live in `launchd/`
+in this repo:
+
+```sh
+cp launchd/*.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.audiosync.server.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.audiosync.client.plist
+```
+
+Check detachment — `SELF` means it will outlive Terminal:
+
+```sh
+pid=$(pgrep -f "snapserver -c" | head -1)
+python3 -c 'import ctypes,sys; pid=int(sys.argv[1])
+f=ctypes.CDLL("/usr/lib/libSystem.dylib").responsibility_get_pid_responsible_for_pid
+f.argtypes=[ctypes.c_int]; f.restype=ctypes.c_int
+print("SELF" if f(pid)==pid else f(pid))' "$pid"
+```
+
+Both agents set `KeepAlive`, so a crashed process comes back by itself.
+**That also means `pkill` does not stop them** — they respawn. To actually
+stop audio, unload the jobs:
+
+```sh
+launchctl bootout gui/$(id -u)/com.audiosync.client
+launchctl bootout gui/$(id -u)/com.audiosync.server
+```
+
+(sox and librespot are snapserver's children and go with it.)
+
+Logs are opt-in: `/tmp/snapserver.log` and `/tmp/snapclient.log`, nothing
+printed after the script exits. `tail -f /tmp/snapserver.log` to watch.
+
+## Menubar app (Mac)
+
+`AudioSync Tray` in `/Applications`, built from `tray/AudioSyncTray.swift`.
+It drives the two LaunchAgents rather than owning snapserver itself, so
+KeepAlive and start-at-login keep working — the same arrangement as the ROG's
+tray and its scheduled task.
+
+| Menu item | Icon | What it does |
 |---|---|---|
-| `Spotify` | `idle` | No Spotify Connect session — pick "Snapcast" in Spotify |
-| `Spotify` | `playing` | Connected and streaming |
-| `Mac` | `playing` | Normal: sox always captures, even silence |
+| *(status line)* | `speaker.wave.2` / `speaker.slash` | Current state in words |
+| Restart | `arrow.clockwise` | `launchctl kickstart -k` on both agents |
+| Start | `play.fill` | Bootstraps both agents if unloaded |
+| Stop audio (unload agents) | `stop.fill` | `launchctl bootout` both — stays stopped |
+| Open Snapweb | `globe` | <http://z-mac.local:1780> |
+| View server / client log | `doc.text` / `doc.plaintext` | Opens the `/tmp` logs |
+| Quit tray | `xmark.circle` | Closes the menubar app only; audio keeps playing |
 
-`Mac` reads `playing` whenever the server is up, because sox delivers a
-continuous stream regardless of whether anything is routed to BlackHole.
+Icons are SF Symbols **rasterised into ordinary bitmaps**, then marked as
+template images so they stay monochrome and follow light/dark mode.
 
-The two sources are mutually exclusive in practice — see
-[Local playback on the Mac](#local-playback-on-the-mac).
+The rasterising step is not cosmetic. An `NSImage` straight from
+`systemSymbolName` is allocated **zero layout width** in an `NSMenu` here: the
+item renders with no icon and no gap, whatever the template flag or point
+size. Drawing it into a plain `NSImage` first gives it real width. Measured on
+this machine, as menu width with icons minus the same menu without:
+
+| Image | Width delta |
+|---|---|
+| SF Symbol, `isTemplate = true` | `0.0` |
+| SF Symbol, `isTemplate = false` | `0.0` |
+| SF Symbol at 16/32pt | `0.0` |
+| Plain bitmap | `24.0` |
+| **SF Symbol rasterised** | **`22.0`** |
+
+A zero delta means macOS is not laying the image out at all, so this is worth
+measuring rather than eyeballing — the code looks correct either way.
+
+The icon is monochrome — the glyph shape carries the state, so it reads the
+same in light and dark mode:
+
+| Glyph | Meaning |
+|---|---|
+| `●` | Server and client both up |
+| `◐` | Only one of them up |
+| `○` | Neither running |
+
+The menu's first line spells the same state out in words. It re-checks every
+10s and on menu open.
+
+Stop uses `bootout` rather than a kill because `KeepAlive` would immediately
+respawn anything merely killed.
+
+It runs at login via System Events login items. To rebuild after an edit:
+
+```sh
+swiftc -O -target arm64-apple-macos26.0 -o tray/AudioSyncTray tray/AudioSyncTray.swift
+cp tray/AudioSyncTray "/Applications/AudioSync Tray.app/Contents/MacOS/AudioSyncTray"
+codesign --force --deep --sign - "/Applications/AudioSync Tray.app"
+```
+
+The explicit `-target` matters. The toolchain defaults to a macOS newer than
+the one running here, and the bundle then fails to launch with `-10825`; set
+it to the running system's version (`26.0`), not lower. `LSMinimumSystemVersion`
+in the bundle's `Info.plist` should match.
 
 ## Topology
 
@@ -84,7 +182,7 @@ The two sources are mutually exclusive in practice — see
                                                  │
                           Mac (z-mac.local) ── snapserver ──┬── snapclient (Mac → Speakers)
                                                             ├── snapclient (ROG, 192.168.1.10)
-                                                            └── Snapdroid  (Android)   [pending]
+                                                            └── Snapdroid  (Android, WiFi)
 ```
 
 Two independent sources, selectable per group:
@@ -107,9 +205,9 @@ that silences the Mac's own speakers (see
 
 | Device  | Role            | Address        | Autostart | Status |
 |---------|-----------------|----------------|-----------|--------|
-| Mac     | server + client | `z-mac.local`  | No        | Working |
-| ROG     | client          | 192.168.1.10   | Yes (task)| Working |
-| Android | client          | —              | —         | Not set up |
+| Mac     | server + client | `z-mac.local`  | Yes (agents)| Working — menubar app, see [Menubar app](#menubar-app-mac) |
+| ROG     | client          | 192.168.1.10   | Yes (task)| Working — tray control, see [Snapclient tray](#snapclient-tray-rog) |
+| Android | client          | DHCP (WiFi)    | No        | Snapdroid — see [Android setup](#android-setup) |
 
 Ports: **1704** streaming, **1705** JSON-RPC control, **1780** web UI.
 The macOS firewall is disabled, so no port rules were needed.
@@ -399,7 +497,7 @@ process:
 
 ```
 schtasks /Create /TN "Snapclient" ^
-  /TR "C:\snapcast\snapclient.exe -h z-mac.local --hostID rog" ^
+  /TR "wscript.exe C:\snapcast\snapclient-hidden.vbs" ^
   /SC ONLOGON /RL HIGHEST /F
 ```
 
@@ -476,11 +574,153 @@ It was turned off to allow this. **That decision is irreversible**: Smart App
 Control cannot be re-enabled without reinstalling Windows, and it has no
 per-application exception list.
 
-## Android setup (pending)
+## Android setup
 
-Install **Snapdroid** from the Play Store and point it at `z-mac.local`, or let
-it auto-discover. Expect to need more latency headroom than the wired clients —
-WiFi jitter is usually what forces the buffer up.
+The server needs no changes to accept the phone. It already listens on all
+interfaces (`*:1704`), the macOS firewall is off, and it advertises
+`_snapcast._tcp` over mDNS, so auto-discovery works on the LAN.
+
+1. Install **Snapdroid** ("Snapcast" by badaix) from the Play Store.
+2. Put the phone on the **same WiFi as the Mac** — the 192.168.1.x network.
+   A guest network or a 5GHz/2.4GHz split that isolates clients will block
+   discovery, and mDNS does not cross subnets.
+3. Open Snapdroid. It should find the Mac by itself and connect. If the list
+   stays empty, add the host manually: **`192.168.1.5`**, port **1704**.
+   Prefer the IP over `z-mac.local` — Android's mDNS resolution is less
+   reliable than macOS's, and the Mac's IP is stable on this network.
+4. Put it on the right stream. Snapdroid drops a new client into its own
+   group, which may land on `Mac` rather than `Spotify`:
+
+   ```sh
+   ./status.sh              # confirm the phone appears, and on which stream
+   ./status.sh --spotify    # move every client onto the Spotify stream
+   ```
+
+### Latency on the phone
+
+The global `buffer` stays at **400** — the wired clients run clean there, and
+raising it would add lag to all of them. Trim the phone alone instead.
+
+WiFi jitter and Android's own audio stack mean the phone will almost certainly
+lag the Mac and the ROG. Fix it per-client in Snapweb
+(<http://z-mac.local:1780>), the same way the ROG carries a `30` ms trim:
+
+- Play something with a clear beat on all three clients.
+- Raise the phone's latency until it lines up with the other two. Positive
+  values *delay* that client; if the phone is instead running ahead, the trim
+  belongs on the Mac and ROG rather than as a negative value on the phone.
+- Expect a larger number than the ROG's `30`. Anything up to a few hundred ms
+  is normal over WiFi.
+
+If the phone *crackles or drops out* rather than simply lagging, that is not a
+trim problem — a fixed offset cannot absorb it. Check WiFi signal strength
+first, then see the crackle entry under [Troubleshooting](#troubleshooting).
+
+Screen-off battery optimisation can also suspend the client. If audio dies
+whenever the screen locks, exempt Snapdroid from battery optimisation in
+Android's app settings.
+
+## Snapclient tray (ROG)
+
+A tray icon for the ROG so restarting the client does not mean opening a
+terminal. `snapclient-tray.ps1` plus `snapclient-tray.vbs` in this repo, both
+deployed to `C:\snapcast\`.
+
+It **drives the existing `Snapclient` scheduled task** rather than owning
+`snapclient.exe` itself, so autostart-at-logon and the 999-retry
+restart-on-failure keep working exactly as before. The tray is only a remote
+control; deleting it changes nothing about how the client runs.
+
+| Action | Icon | What it does |
+|---|---|---|
+| Double-click icon | — | Restart (`schtasks /End` then `/Run`) |
+| Right-click → Restart | circular arrow | Same, explicitly |
+| Right-click → Start | green triangle | Runs the task |
+| Right-click → Stop | red square | Ends the task and kills the client |
+| Right-click → View logs | document | Opens `C:\snapcast\client.log` in Notepad |
+| Right-click → Follow logs (live) | document + play | Tails the log in a PowerShell window |
+| Right-click → Open Snapweb | globe | Opens <http://z-mac.local:1780> |
+| Right-click → Exit tray | X | Closes the tray only — snapclient keeps playing |
+
+Menu icons are drawn in code with `System.Drawing`, for the same reason as the
+tray icons: nothing to ship alongside the script. Unlike the Mac's menubar app
+these stay **colour-coded** (green start, red stop), since Windows menus have
+no light/dark template convention to respect.
+
+Worth checking after any change, because a menu item with a broken image
+renders as an unremarkable blank gap rather than an error:
+
+```powershell
+# painted pixels > 0 means the glyph drew; a width delta means it is laid out
+$menu.PreferredSize.Width   # with images
+```
+
+### No console window
+
+The client runs hidden. The task launches `snapclient-hidden.vbs`, which
+starts `snapclient.exe` with no window and redirects its output to
+`C:\snapcast\client.log`. Logs are therefore **opt-in** — nothing appears on
+screen unless you ask for it from the tray menu.
+
+Two consequences worth knowing, both handled in the tray script:
+
+- **`schtasks` cannot report whether the client is running.** wscript exits as
+  soon as it has spawned snapclient, so the task reads `Ready` while audio is
+  still playing. The tray tracks the `snapclient.exe` *process* instead.
+- **`schtasks /End` cannot stop it**, for the same reason — the process the
+  task owned is already gone. The tray kills `snapclient.exe` directly.
+
+The icon is a dot: **green** when the client is running, **red** when it is not.
+It re-checks every 10s, so it follows the client dying on its own. The status
+line at the top of the menu refreshes each time the menu opens.
+
+Launch it from the **"Snapclient Tray"** desktop shortcut. The `.vbs` wrapper
+exists so no console window appears — pointing a shortcut straight at the
+`.ps1` would flash one on every launch.
+
+Both icons are drawn in code, so there is no `.ico` file to keep alongside
+the scripts.
+
+### Redeploying after an edit
+
+```sh
+scp snapclient-tray.ps1 snapclient-tray.vbs snapclient-hidden.vbs \
+    krupal-win-ip:C:/snapcast/
+```
+
+If `snapclient-task.xml` changed, re-register the task too:
+
+```sh
+scp snapclient-task.xml krupal-win-ip:C:/snapcast/
+ssh krupal-win-ip 'schtasks /End /TN Snapclient'
+ssh krupal-win-ip 'schtasks /Delete /TN Snapclient /F'
+ssh krupal-win-ip 'schtasks /Create /TN Snapclient /XML C:\snapcast\snapclient-task.xml /F'
+```
+
+Then exit the tray from its menu and relaunch it from the desktop shortcut —
+the script is read at startup, so a running tray will not pick up changes.
+
+### Starting it automatically at logon
+
+Set up — a shortcut to the same `.vbs` lives in the ROG's Startup folder
+(`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`), so the tray
+returns after a reboot without touching the desktop shortcut.
+
+To recreate it if it is ever lost, run on the ROG:
+
+```powershell
+$s = [Environment]::GetFolderPath("Startup")
+$w = New-Object -ComObject WScript.Shell
+$l = $w.CreateShortcut((Join-Path $s "Snapclient Tray.lnk"))
+$l.TargetPath = "C:\snapcast\snapclient-tray.vbs"
+$l.WorkingDirectory = "C:\snapcast"
+$l.IconLocation = "C:\snapcast\snapclient.exe,0"
+$l.Save()
+```
+
+Without it, the tray needs one click from the desktop shortcut after a reboot.
+Note this affects only the *tray*: the snapclient task itself still autostarts
+at logon regardless, so audio works either way.
 
 ## Configuration notes
 
@@ -493,8 +733,9 @@ Values worth understanding:
 - **`buffer = 400`** — end-to-end latency in ms. Was 1000, which was only
   needed to mask the old ffmpeg capture starving the clients; with the sox
   source, 400 runs with zero buffer errors. Lower means less lag but less
-  headroom for WiFi hiccups — raise it if crackle returns. Android over WiFi
-  is typically what forces it back up.
+  headroom for WiFi hiccups — raise it if crackle returns. For the Android
+  client, prefer a per-client trim over raising this; see
+  [Latency on the phone](#latency-on-the-phone).
 - **`codec = flac`** — lossless, roughly half the bandwidth of raw PCM, low CPU.
 - **`idle_threshold = 30000`** — 30s of silence before the stream is marked
   idle. The default is low enough that quiet passages trigger it, causing
@@ -693,7 +934,7 @@ ever reverts to an IP, put the hostname back:
 
 ```
 schtasks /Create /TN "Snapclient" ^
-  /TR "C:\snapcast\snapclient.exe -h z-mac.local --hostID rog" ^
+  /TR "wscript.exe C:\snapcast\snapclient-hidden.vbs" ^
   /SC ONLOGON /RL HIGHEST /F
 ```
 
@@ -744,12 +985,12 @@ ssh krupal-win "w32tm /query /status"   # confirm a real time source
 
 ## Not done yet
 
-- Android client
-- launchd plists so the Mac server *and* client start on boot (the ROG
-  already autostarts; the Mac does not)
+- Confirming the Android client end to end — the procedure is written up in
+  [Android setup](#android-setup), but Snapdroid has not been installed and
+  connected yet.
 - Latency tuning once all three clients are connected. `buffer` is at 400 and
-  could go lower for the wired/local case; Android over WiFi will likely
-  force it back up.
+  stays there; the phone gets a per-client trim in Snapweb instead, so the
+  wired clients keep their current headroom.
 - Per-app capture for anything other than Spotify — needs a paid tool, see
   [Capturing one app only](#capturing-one-app-only).
 - **A cross-platform GUI to manage the whole system.** Today every operation
@@ -766,7 +1007,7 @@ ssh krupal-win "w32tm /query /status"   # confirm a real time source
   | Service | start/stop snapserver + snapclient (`start.sh`) | start/stop the `Snapclient` scheduled task |
   | Service health | are sox and librespot alive? | is the task `Running`, and what was `Last Result`? |
   | Audio device | switch output Speakers ↔ BlackHole (`SwitchAudioSource`) | pick snapclient's output (`--list`, `-s <index>`) |
-  | Autostart | launchd plists (not yet written) | task XML: time limit, restart-on-failure |
+  | Autostart | LaunchAgents in `launchd/` (KeepAlive + RunAtLoad) | task XML: time limit, restart-on-failure |
   | Reachability | — | is the server resolvable as `z-mac.local`, and is 1704 open? |
 
   Also worth surfacing: the "select Snapcast in Spotify" step, which is the
