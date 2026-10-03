@@ -1,0 +1,15 @@
+# Runtime logs written by start.sh
+/tmp/
+*.log
+
+# Raw captures from measure-offset.py and manual diagnostics
+*.raw
+.DS_Store
+
+# Spotify Web API credentials and cached OAuth tokens (spotify-device.sh)
+/.env
+/.spotify-config
+/.spotify-token.json
+
+# Compiled menubar app (build with swiftc; see README)
+/tray/AudioSyncTray

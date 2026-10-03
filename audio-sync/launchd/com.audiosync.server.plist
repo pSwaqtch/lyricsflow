@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.audiosync.server</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/snapserver</string>
+    <string>-c</string>
+    <string>/Volumes/Power/projects/audio-sync/snapserver.conf</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/Volumes/Power/projects/audio-sync</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/snapserver.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/snapserver.log</string>
+</dict>
+</plist>
