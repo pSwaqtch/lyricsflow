@@ -8,6 +8,26 @@ all three platforms, and does genuine timestamped sync — every client plays th
 same sample at the same wall-clock moment, rather than just receiving a stream
 independently.
 
+## Prerequisites
+
+Already installed on this Mac; listed for rebuilding elsewhere.
+
+```sh
+brew install snapcast sox librespot switchaudio-osx
+brew install --cask blackhole-2ch      # needed only for the Mac (system) stream
+```
+
+| Tool | Why |
+|---|---|
+| `snapcast` | server + client (0.35.0; keep the ROG's client on the same version) |
+| `sox` | captures BlackHole via CoreAudio — **not** ffmpeg, see below |
+| `librespot` | Spotify Connect receiver for the `Spotify` stream |
+| `switchaudio-osx` | sets the output device from the CLI |
+| `blackhole-2ch` | virtual device for whole-system capture |
+
+The ROG needs snapclient at `C:\snapcast\` and a `Snapclient` scheduled task —
+see [ROG (Windows 11) setup](#rog-windows-11-setup).
+
 ## After a reboot — getting audio playing again
 
 Nothing on the Mac autostarts. The ROG's client does, via a scheduled task.
@@ -225,6 +245,20 @@ is the one built for this; Audio Hijack (~$59) also works.
 The Mac server does not survive a reboot and is started manually. The ROG
 client autostarts.
 
+Use the scripts rather than doing this by hand:
+
+| Command | Does |
+|---|---|
+| `./start.sh` | Full bring-up for the **Spotify** stream: output → Speakers, server, Mac client, nudges the ROG |
+| `./start.sh --system` | Bring-up for the **Mac** (whole-system) stream: output → BlackHole, and *no* Mac client |
+| `./status.sh` | Streams, clients, processes, current output device |
+| `./status.sh --spotify` | Move every connected client to the `Spotify` stream |
+| `./status.sh --mac` | Move every connected client to the `Mac` stream |
+
+`start.sh` kills anything already running first, so it is safe to re-run.
+
+By hand, if you prefer:
+
 ```sh
 # Start the server (from the repo root, so ./snapserver.conf resolves)
 snapserver -c ./snapserver.conf
@@ -401,6 +435,55 @@ buffer.
 > A per-client trim is for *offsets between clients*. It cannot fix a source
 > that underproduces — that starves every client at a growing rate, and no
 > fixed offset absorbs it. See the crackle entry under Troubleshooting.
+
+## Latency tuning
+
+Two different numbers, often confused:
+
+- **End-to-end latency** — how far behind the source everything plays. Floor
+  here is roughly `buffer` (400ms) plus the client's device buffer (100ms on
+  the Mac). **Sub-100ms is not achievable**: Snapcast buffers deliberately so
+  every client can hit a common timestamp. It is a synchronization system, not
+  a low-latency one.
+- **Inter-client offset** — how far the two speakers drift from *each other*.
+  This is what makes them sound like one source instead of an echo, and it is
+  what the per-client latency trim adjusts. **5–10ms here is very achievable**,
+  and is what to aim for.
+
+Tune by ear, bisecting — hearing detects inter-speaker offset far better than
+absolute latency:
+
+1. Stand where both speakers are clearly audible
+2. Set the trim to 0 and note which speaker leads
+3. Step ±30ms, then ±15, ±8, ±4 — halving each time
+4. Stop when you cannot tell which leads; that is inside ~5ms
+
+Set it in the web UI, or:
+
+```sh
+python3 -c "
+import socket,json
+s=socket.create_connection(('127.0.0.1',1705),3)
+s.sendall((json.dumps({'id':1,'jsonrpc':'2.0','method':'Client.SetLatency',
+  'params':{'id':'rog','latency':20}})+'\r\n').encode())
+print(s.recv(4096).decode())"
+```
+
+### measure-offset.py
+
+`./measure-offset.py` attempts this objectively: it mutes each client in turn,
+restarts the Spotify track so both recordings begin at the same musical
+moment, records through the Mac's mic, and cross-correlates.
+
+**It did not work on this hardware.** The mic sits inches from the Mac's
+speakers and across the room from the ROG's, so the ROG recorded 13dB quieter
+(peak 2668 vs 22062) — near the noise floor, and correlation never rose above
+~0.1. The mic's auto-gain adapting mid-recording makes it worse.
+
+It is kept because the method is sound where both speakers reach the mic at
+comparable levels — placing the Mac midway between them would likely be
+enough. It refuses to report a number when correlation is too weak, rather
+than guessing.
 
 ## Troubleshooting
 
