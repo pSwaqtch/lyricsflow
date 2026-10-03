@@ -14,7 +14,7 @@
     <string>--hostID</string>
     <string>mac-local</string>
     <string>--latency</string>
-    <string>20</string>
+    <string>35</string>
   </array>
 
   <key>RunAtLoad</key>
