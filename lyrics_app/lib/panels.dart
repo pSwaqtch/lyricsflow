@@ -70,7 +70,17 @@ class EdgePanelState extends State<EdgePanel> {
   /// wait before following the song), unless the pointer moves onto it.
   void peek() {
     _show();
+    _peeked = true;
     if (!_hovered) _scheduleHide(widget.autoHide);
+  }
+
+  /// Opened by [peek] (no pointer hovering it, e.g. a touch screen).
+  bool _peeked = false;
+
+  /// Touching a peeked panel counts as using it: restart the auto-hide, so
+  /// it doesn't vanish mid-seek on a phone (touch has no hover).
+  void _onPanelTouch(PointerDownEvent _) {
+    if (_peeked && !_hovered) _scheduleHide(widget.autoHide);
   }
 
   bool get isOpen => _open;
@@ -78,6 +88,7 @@ class EdgePanelState extends State<EdgePanel> {
   /// Closes immediately (e.g. swiping the panel back out).
   void close() {
     _hide?.cancel();
+    _peeked = false;
     if (_open) setState(() => _open = false);
   }
 
@@ -154,11 +165,15 @@ class EdgePanelState extends State<EdgePanel> {
             onTap: _show,
             child: IgnorePointer(
               ignoring: !_open,
-              child: OverflowBox(
-                alignment: left ? Alignment.centerLeft : Alignment.centerRight,
-                minWidth: width,
-                maxWidth: width,
-                child: panel,
+              child: Listener(
+                onPointerDown: _onPanelTouch,
+                child: OverflowBox(
+                  alignment:
+                      left ? Alignment.centerLeft : Alignment.centerRight,
+                  minWidth: width,
+                  maxWidth: width,
+                  child: panel,
+                ),
               ),
             ),
           ),

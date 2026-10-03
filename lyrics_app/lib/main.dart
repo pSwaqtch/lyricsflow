@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -213,7 +214,11 @@ class _LyricsScreenState extends State<LyricsScreen>
     _tickTimer = Timer.periodic(_tickInterval, (_) => _tick());
   }
 
+  /// Why the last login attempt failed, shown under the Connect button.
+  String? _loginError;
+
   Future<void> _login({bool? chooseAccount}) async {
+    if (_loginError != null) setState(() => _loginError = null);
     try {
       await _spotify.login(chooseAccount: chooseAccount ?? _chooseAccount);
       _chooseAccount = false;
@@ -222,7 +227,16 @@ class _LyricsScreenState extends State<LyricsScreen>
       // Replaced by a newer login attempt (or logged out); nothing to do.
     } catch (e) {
       log('login failed: $e');
-      _setPhase(_Phase.needsLogin);
+      if (!mounted) return;
+      setState(() {
+        _phase = _Phase.needsLogin;
+        _loginError = switch (e) {
+          SpotifyAuthException() => 'Spotify login failed: ${e.message}',
+          SocketException() || ClientException() =>
+            'Could not reach Spotify. Check the connection and try again.',
+          _ => 'Login failed: $e',
+        };
+      });
     }
   }
 
@@ -492,6 +506,11 @@ class _LyricsScreenState extends State<LyricsScreen>
   Offset? _lastDownAt;
 
   void _onPointerDown(PointerDownEvent e) {
+    if (e.kind == PointerDeviceKind.touch && _touchId == null) {
+      _touchId = e.pointer;
+      _touchStart = e.position;
+      _touchFired = false;
+    }
     // Right-click anywhere on the lyrics opens settings (the way back in
     // when the left panel is turned off).
     if (e.buttons == kSecondaryMouseButton) {
@@ -535,14 +554,42 @@ class _LyricsScreenState extends State<LyricsScreen>
     _swipeDx += dx;
     if (_swipeDx.abs() < _swipeDistance) return;
     _swipeFired = true;
+    _swipePanels(_swipeDx > 0);
+  }
+
+  /// Fingers moving right: push an open right panel away, else pull the left
+  /// one in (and the mirror image for a leftward swipe).
+  void _swipePanels(bool fingersRight) {
     final left = _leftPanel.currentState, right = _rightPanel.currentState;
-    if (_swipeDx > 0) {
-      // Fingers moving right: push an open right panel away, else pull the
-      // left one in.
+    if (fingersRight) {
       right?.isOpen == true ? right!.close() : left?.peek();
     } else {
       left?.isOpen == true ? left!.close() : right?.peek();
     }
+  }
+
+  // --- one-finger touch swipe (phones, tablets, touch screens) ---
+  // Watched on raw pointer events over the lyrics, so it never competes with
+  // the lyrics' vertical scrolling or line taps in the gesture arena. Swipes
+  // that start on an open panel don't reach this listener, so dragging its
+  // seek or volume slider can't close it; tap outside (or wait) to close.
+  int? _touchId;
+  Offset _touchStart = Offset.zero;
+  bool _touchFired = false;
+
+  void _onTouchMove(PointerMoveEvent e) {
+    if (e.pointer != _touchId || _touchFired) return;
+    final d = e.position - _touchStart;
+    // Clearly sideways and far enough; anything steeper is a scroll.
+    if (d.dx.abs() < _swipeDistance * 0.75 || d.dx.abs() < d.dy.abs() * 1.5) {
+      return;
+    }
+    _touchFired = true;
+    if (_s.swipeOpensPanels && !_settingsOpen) _swipePanels(d.dx > 0);
+  }
+
+  void _onTouchEnd(PointerEvent e) {
+    if (e.pointer == _touchId) _touchId = null;
   }
 
   void _onPointerSignal(PointerSignalEvent e) {
@@ -758,6 +805,9 @@ class _LyricsScreenState extends State<LyricsScreen>
             // their buttons never reach it.
             Listener(
               onPointerDown: _onPointerDown,
+              onPointerMove: _onTouchMove,
+              onPointerUp: _onTouchEnd,
+              onPointerCancel: _onTouchEnd,
               behavior: HitTestBehavior.translucent,
               child: Stack(
                 fit: StackFit.expand,
@@ -874,6 +924,14 @@ class _LyricsScreenState extends State<LyricsScreen>
                 color: Colors.white70,
                 onTap: _login,
               ),
+              if (_loginError != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 6, 24, 0),
+                  child: Text(_loginError!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Color(0xFFFFB4A9), fontSize: 13)),
+                ),
               const SizedBox(height: 10),
               SoftIconButton(
                 tooltip: 'Settings ($settingsShortcut)',

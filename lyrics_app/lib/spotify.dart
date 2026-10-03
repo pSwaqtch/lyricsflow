@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart' show PlatformException;
+import 'package:flutter_web_auth_2/flutter_web_auth_2.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,7 +12,18 @@ import 'package:url_launcher/url_launcher.dart';
 /// Pass with: flutter run --dart-define=SPOTIFY_CLIENT_ID=xxxx
 const clientId = String.fromEnvironment('SPOTIFY_CLIENT_ID');
 const _port = 8888;
+
+/// Desktop: the browser redirects to a loopback server run by the app.
 const redirectUri = 'http://127.0.0.1:$_port/callback';
+
+/// Mobile: the browser hands the redirect straight back to the app (Android
+/// intent filter / iOS ASWebAuthenticationSession). A loopback server is
+/// unreliable there: the app sits in the background behind the browser, so
+/// it may be paused or have no network when Spotify redirects.
+/// Both redirect URIs must be registered in the Spotify dashboard.
+const appRedirectUri = '$_appScheme://callback';
+const _appScheme = 'lyricsapp';
+final _appLinkLogin = Platform.isAndroid || Platform.isIOS;
 const _scopes = 'user-read-currently-playing user-read-playback-state '
     'user-modify-playback-state user-read-recently-played '
     'user-library-read user-library-modify '
@@ -180,23 +193,46 @@ class SpotifyClient {
         base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes)
             .replaceAll('=', '');
     final state = _randomString(16);
-
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, _port);
-    _loginServer = server;
-    try {
-      await launchUrl(
+    Uri authorizeUrl(String redirect) =>
         Uri.https('accounts.spotify.com', '/authorize', {
           'client_id': clientId,
           'response_type': 'code',
-          'redirect_uri': redirectUri,
+          'redirect_uri': redirect,
           'code_challenge_method': 'S256',
           'code_challenge': challenge,
           'state': state,
           'scope': _scopes,
           if (chooseAccount) 'show_dialog': 'true',
-        }),
-        mode: LaunchMode.externalApplication,
-      );
+        });
+
+    if (_appLinkLogin) {
+      final String callback;
+      try {
+        callback = await FlutterWebAuth2.authenticate(
+          url: authorizeUrl(appRedirectUri).toString(),
+          callbackUrlScheme: _appScheme,
+        );
+      } on PlatformException catch (e) {
+        // The user closed the login tab.
+        if (e.code == 'CANCELED') throw LoginCancelledException();
+        rethrow;
+      }
+      // Back in the foreground here, so the token request has network.
+      return _finishLogin(
+          Uri.parse(callback).queryParameters, state, verifier, appRedirectUri);
+    }
+
+    final HttpServer server;
+    try {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, _port);
+    } on SocketException catch (e) {
+      throw SpotifyAuthException('could not open local port $_port for the '
+          'login (${e.osError?.message ?? e.message})');
+    }
+    _loginServer = server;
+    try {
+      await launchUrl(authorizeUrl(redirectUri),
+          mode: LaunchMode.externalApplication);
 
       await for (final req in server) {
         if (req.uri.path != '/callback') {
@@ -204,25 +240,14 @@ class SpotifyClient {
           await req.response.close();
           continue;
         }
-        final code = req.uri.queryParameters['code'];
-        final ok = code != null && req.uri.queryParameters['state'] == state;
+        final q = req.uri.queryParameters;
+        final ok = q['code'] != null && q['state'] == state;
         req.response.headers.contentType = ContentType.html;
         req.response.write(
             '<body style="background:#000;color:#fff;font-family:sans-serif">'
             '${ok ? 'Connected. You can close this tab.' : 'Login failed.'}</body>');
         await req.response.close();
-        if (!ok) {
-          throw SpotifyAuthException(
-              req.uri.queryParameters['error'] ?? 'state mismatch');
-        }
-        await _tokenRequest({
-          'grant_type': 'authorization_code',
-          'code': code,
-          'redirect_uri': redirectUri,
-          'code_verifier': verifier,
-        });
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString(_scopesKey, _scopes);
+        await _finishLogin(q, state, verifier, redirectUri);
         return;
       }
       // The server was closed before the browser came back.
@@ -231,6 +256,35 @@ class SpotifyClient {
       if (identical(_loginServer, server)) _loginServer = null;
       await server.close(force: true);
     }
+  }
+
+  /// Checks the redirect's query ([state] must match) and swaps the code for
+  /// tokens. Network errors are retried briefly: the phone may be switching
+  /// networks just as the browser hands back, and the code stays valid as
+  /// long as the request never reached Spotify.
+  Future<void> _finishLogin(Map<String, String> query, String state,
+      String verifier, String redirect) async {
+    final code = query['code'];
+    if (code == null || query['state'] != state) {
+      throw SpotifyAuthException(query['error'] ?? 'state mismatch');
+    }
+    for (var attempt = 1;; attempt++) {
+      try {
+        await _tokenRequest({
+          'grant_type': 'authorization_code',
+          'code': code,
+          'redirect_uri': redirect,
+          'code_verifier': verifier,
+        });
+        break;
+      } on Exception catch (e) {
+        final network = e is SocketException || e is http.ClientException;
+        if (!network || attempt == 3) rethrow;
+        await Future<void>.delayed(Duration(seconds: attempt));
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_scopesKey, _scopes);
   }
 
   /// The signed-in user's profile.

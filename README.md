@@ -49,7 +49,9 @@ Check with `flutter doctor` — the *Windows* and *Visual Studio* rows must be �
 ### 2. Spotify app (free)
 
 1. <https://developer.spotify.com/dashboard> → **Create app**, select **Web API**.
-2. Redirect URI, exactly: `http://127.0.0.1:8888/callback`
+2. Redirect URIs, exactly: `http://127.0.0.1:8888/callback` (desktop: loopback
+   server) and `lyricsapp://callback` (Android / iOS: the browser hands the
+   login straight back to the app via `flutter_web_auth_2`)
 3. Copy the **Client ID**. (The secret is **not** needed — the app uses PKCE.)
 4. Development-mode apps only work for users added under *User Management*
    in the dashboard. Playback control (play/pause/seek/volume/skip) needs

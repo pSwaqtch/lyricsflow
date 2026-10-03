@@ -136,7 +136,7 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 ### Cross-platform code work
 
-- [ ] **Mobile-friendly auth:** the loopback `HttpServer` redirect
+- [x] **Mobile-friendly auth:** the loopback `HttpServer` redirect
       (`127.0.0.1:8888`) won't work reliably on iOS/Android. Use a custom
       scheme / app link redirect (e.g. `lyricsapp://callback`) via
       `flutter_web_auth_2` or `app_links`; register it in the Spotify
