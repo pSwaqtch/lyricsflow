@@ -13,3 +13,7 @@
 
 # Compiled menubar app (build with swiftc; see README)
 /tray/AudioSyncTray
+
+# Python bytecode
+__pycache__/
+*.pyc

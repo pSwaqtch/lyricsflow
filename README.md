@@ -14,6 +14,12 @@ scaffolding present) plus a small PowerShell terminal version.
 Lyrics are fetched at runtime from [lrclib.net](https://lrclib.net) (free,
 no key). Nothing lyric-related is stored in this repo.
 
+The repo also contains **[audio-sync](audio-sync/README.md)**: synchronized
+multi-room audio across the Mac, the Windows PC and the Android phone using
+[Snapcast](https://github.com/snapcast/snapcast). It is a separate set of
+scripts and tray apps for now; moving forward it will be merged into the
+Lyricsflow app (see [audio-sync](#audio-sync)).
+
 ---
 
 ## Repository layout
@@ -28,6 +34,7 @@ no key). Nothing lyric-related is stored in this repo.
 │   │   └── windows/installer/lyricsflow.iss   Windows installer (Inno Setup)
 │   ├── run.ps1            run helper (Windows) that reads the client ID from ../.env.local
 │   └── run.sh             same for macOS / Linux
+├── audio-sync/            multi-room audio (Snapcast) — to be merged into the app
 ├── lyricsflow-terminal.ps1 terminal version (Windows media controls + lrclib)
 ├── CHANGELOG.md           release notes (one section per version)
 ├── .env.local             YOUR secrets — git-ignored, never commit
@@ -292,13 +299,33 @@ installer is code-signed.
 
 ---
 
+## audio-sync
+
+[`audio-sync/`](audio-sync/README.md) plays the same audio in sync on the Mac,
+the Windows PC and the Android phone over the LAN, using Snapcast (every client
+plays the same sample at the same wall-clock moment). The Mac runs the
+Snapcast server with two streams, Spotify (via librespot, a Spotify Connect
+device) and whole-system audio (via BlackHole), and the other machines run
+`snapclient`. It includes start/status scripts, launchd agents for the Mac, a
+scheduled task and tray app for Windows, a menu-bar app for the Mac, the
+Snapweb web UI, and a tool that measures the acoustic offset between two
+clients through the Mac microphone. Setup and operation are documented in its own
+README.
+
+It was developed as a separate project and imported here with `git subtree`.
+**Moving forward, audio-sync will be merged into the Lyricsflow app**, rather
+than staying a separate set of scripts and tray apps.
+
+---
+
 ## Roadmap
 
 Planned work is tracked in [TODO.md](TODO.md). Done: Spotify account info /
 log out / re-login, the settings screen, the app icon and identity, macOS
 support, mobile login, secure token storage, signed Android builds, the
 Windows installer and a release process. Open: store submissions, code signing /
-notarization, Spotify extended quota and the lyrics-licensing question.
+notarization, Spotify extended quota and the lyrics-licensing question. Next:
+merging [audio-sync](#audio-sync) into the app.
 
 ---
 
