@@ -102,12 +102,14 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 ## 3. App icon & identity
 
-- [ ] Design an original app icon (lyrics / sound-wave motif). It must **not**
+- [x] Design an original app icon (lyrics / sound-wave motif). It must **not**
       use Spotify's logo, name or green per Spotify's branding guidelines.
+      *Done: chrome music-note + lyric-lines artwork
+      (`lyrics_app/assets/icon/source.png`).*
 - [ ] Pick a public app name without "Spotify" in it (e.g. "… for Spotify"
       wording only as allowed by the guidelines). *Chosen: **Lyricflow**
       (not applied yet).*
-- [ ] Generate all sizes with `flutter_launcher_icons` (Windows `.ico`,
+- [x] Generate all sizes with `flutter_launcher_icons` (Windows `.ico`,
       macOS `AppIcon.appiconset`, iOS `AppIcon`, Android adaptive icon +
       monochrome for Android 13+ themed icons).
 - [ ] Replace the placeholder bundle / application id `com.example.lyrics_app`

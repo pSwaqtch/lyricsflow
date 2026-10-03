@@ -153,6 +153,16 @@ are used when an upload has them. The pause and last-word weights are
 `WordTiming` (Settings → Lyrics → Word timing); the global offset is
 Settings → Lyrics → Timing offset (default +100 ms).
 
+### App icon
+
+The artwork is `lyrics_app/assets/icon/source.png` (chrome glyph on white).
+`dart run tool/make_icons.dart` cuts it out (transparent background, no white
+fringe), builds the masters in `assets/icon/` and the multi-size Windows
+`app_icon.ico`; `dart run flutter_launcher_icons` then generates the Android
+(adaptive + themed monochrome), iOS and macOS icons. After running it, revert
+its unwanted edit to `ios/Runner.xcodeproj/project.pbxproj`
+(`ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS` must stay `YES`).
+
 ### Spotify scopes
 
 `user-read-currently-playing user-read-playback-state user-modify-playback-state
