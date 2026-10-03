@@ -1,0 +1,3 @@
+# Local secrets (Spotify client ID/secret) — never commit.
+.env
+.env.*

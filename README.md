@@ -1,0 +1,201 @@
+# Spotify Live Lyrics
+
+Full-screen, Apple Music–style **live synced lyrics** for whatever Spotify is
+playing. A Flutter desktop app (Windows primary; macOS/Linux/Android/iOS
+scaffolding present) plus a small PowerShell terminal version.
+
+- Plain, distraction-free screen: just the lyrics over a slowly moving,
+  blurred album-art background.
+- The current line is centred; each word fills left→right with a soft glow as
+  it's sung.
+- Hidden edge panels: **left** = now playing + controls, **right** = lyrics
+  versions / up next / recently played.
+
+Lyrics are fetched at runtime from [lrclib.net](https://lrclib.net) (free,
+no key). Nothing lyric-related is stored in this repo.
+
+---
+
+## Repository layout
+
+```
+.
+├── lyrics_app/            Flutter app (the main thing)
+│   ├── lib/               all app code — see "Architecture"
+│   ├── test/              unit + widget tests
+│   ├── windows/ macos/ …  platform runners (mostly `flutter create` output)
+│   └── run.ps1            run helper that reads the client ID from ../.env.local
+├── live-lyrics.ps1        terminal version (Windows media controls + lrclib)
+├── .env.local             YOUR secrets — git-ignored, never commit
+└── README.md
+```
+
+---
+
+## Setup (Windows)
+
+### 1. Tooling
+
+| Need | How |
+|---|---|
+| Git | `winget install Git.Git` |
+| Flutter (stable) | `git clone -b stable https://github.com/flutter/flutter.git C:\src\flutter` and add `C:\src\flutter\bin` to PATH |
+| Visual Studio Build Tools + C++ workload | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` |
+| Windows **Developer Mode** | `start ms-settings:developers` → on (plugins need symlinks) |
+
+Check with `flutter doctor` — the *Windows* and *Visual Studio* rows must be ✓.
+
+### 2. Spotify app (free)
+
+1. <https://developer.spotify.com/dashboard> → **Create app**, select **Web API**.
+2. Redirect URI, exactly: `http://127.0.0.1:8888/callback`
+3. Copy the **Client ID**. (The secret is **not** needed — the app uses PKCE.)
+4. Development-mode apps only work for users added under *User Management*
+   in the dashboard. Playback control (play/pause/seek/volume/skip) needs
+   **Spotify Premium**.
+
+### 3. `.env.local` (repo root, git-ignored)
+
+```
+SPOTIFY_CLIENT_ID=your_client_id_here
+```
+
+### 4. Run
+
+```powershell
+cd lyrics_app
+flutter pub get
+.\run.ps1            # debug
+.\run.ps1 -Release   # smooth, what you'd normally use
+```
+
+Or build an exe:
+
+```powershell
+flutter build windows --release --no-tree-shake-icons --dart-define=SPOTIFY_CLIENT_ID=<id>
+# -> build\windows\x64\runner\Release\lyrics_app.exe
+```
+
+> `--no-tree-shake-icons` is **required** in release builds — see *Gotchas*.
+
+First launch shows **Connect Spotify** → browser login → back to the app.
+The refresh token is stored (shared_preferences); you'll be asked to log in
+again only when the requested scopes change.
+
+### Terminal version
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\live-lyrics.ps1   # Ctrl+C to quit
+```
+
+Reads track + position from Windows media controls (SMTC), no Spotify login.
+
+---
+
+## Using the app
+
+| Action | How |
+|---|---|
+| Left panel (cover, seek, prev/play/next, volume, like, full screen) | Move pointer to the left edge · two-finger swipe right |
+| Right panel (Lyrics versions · Up next · Recent) | Pointer to right edge · two-finger swipe left |
+| Close a panel | Move away · swipe it back out (auto-closes 3.5 s after a swipe-open) |
+| Full screen ↔ window | F11 · Esc (leaves only) · double-click background · panel button · window maximize |
+| Play/pause · next · previous | Space · → · ← |
+| Jump to a line | Scroll the lyrics, click a line (seeks; view re-follows after 3.5 s) |
+| Mute / volume | Click speaker icon · hover it for the slider |
+| Time left ↔ total | Click the times under the progress bar |
+| Play from lists | Click a song in Up next (skips forward to it) or Recent |
+| Pick another lyrics version | Right panel → Lyrics (choice is remembered per track) |
+
+---
+
+## Architecture (for picking up the codebase)
+
+All logic lives in `lyrics_app/lib/`:
+
+| File | Responsibility |
+|---|---|
+| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also `log()` → `%TEMP%\lyrics_app.log`. |
+| `spotify.dart` | `SpotifyClient`: PKCE login via loopback HTTP server, token refresh, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. `NowPlaying` extrapolates position with a `Stopwatch` between polls. |
+| `lyrics.dart` | lrclib fetch (`/api/get` + 2 searches in parallel), ranking (`rankLyrics`: duration ±3 s → native script → closest duration, de-duplicated), LRC parsing (incl. enhanced `<mm:ss>` word stamps), **word-timing estimation**, script detection, HTML-entity decoding. Pure Dart, unit-tested. |
+| `lyrics_view.dart` | The lyrics UI: centred auto-scroll (`Scrollable.ensureVisible`), distance blur/dim, per-frame active line (`Ticker`), per-word sweep (`ShaderMask`) + glow, instrumental dots, user-scroll "browsing" mode and click-to-seek. |
+| `panels.dart` | `EdgePanel` (hover/swipe side panel), `NowPlayingPanel` (left), `RightPanel` with tabs, soft-glow buttons (`_SoftIconButton`), soft hover rows (`_SoftHoverTile`), volume control. |
+| `album_background.dart` | "Living" background: blurred, rotating copies of the cover + saturation/lift colour matrix + film-grain dithering. |
+| `progress_line.dart` | 1-physical-pixel progress hairline with a twinkling tip (`CustomPainter`, no rebuilds). |
+
+### Data flow
+
+```
+Timer 1.5s ─► SpotifyClient.nowPlaying() ─► _now (NowPlaying)
+                  │ track changed?
+                  ├─► fetchLyricsOptions() ─► _options ─► _lines (selected version)
+                  ├─► queue()/recentlyPlayed() ─► right panel
+                  └─► isLiked()
+Timer 50ms ─► _tick(): active line index from _now.positionMs + _leadMs
+Ticker (active line only) ─► word progress every frame from position()
+```
+
+### Word timing (lrclib is usually line-synced only)
+
+Each line spans from its timestamp to `nextLine − 150 ms` (capped at a slow
+pace before long instrumental breaks). That span is split across words by
+weight `0.6 + syllables` (+1.0 for the last word), with silent gaps after
+`, ; : –` (1.2) and `. ! ? …` (2.0). Syllables = vowel groups for Latin,
+grapheme clusters otherwise; CJK is split per character. Exact word stamps
+are used when an upload has them. Tunables are constants at the top of the
+"word timing" section in `lyrics.dart`; global offset is `_leadMs` in `main.dart`.
+
+### Spotify scopes
+
+`user-read-currently-playing user-read-playback-state user-modify-playback-state
+user-read-recently-played user-library-read user-library-modify`
+Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
+
+---
+
+## Gotchas / decisions worth knowing
+
+- **Release icons:** icon tree-shaking strips *all* Material icons from this
+  app (font shrinks to ~1 KB, buttons render blank). Always build release with
+  `--no-tree-shake-icons` (`run.ps1 -Release` does).
+- **Spotify API, Feb 2026 change:** Liked Songs use `/me/library` +
+  `/me/library/contains` with `uris=spotify:track:…`; the old
+  `/me/tracks{,/contains}` with `ids=` no longer works.
+- **Keyboard:** handled globally via `HardwareKeyboard.instance.addHandler`.
+  Focus-bound `Shortcuts`/`CallbackShortcuts` stop working as soon as a panel
+  button/slider/tab takes focus.
+- **Window / full screen (window_manager on Windows):**
+  - The runner's show-on-first-frame is disabled in
+    `windows/runner/flutter_window.cpp`; Dart shows the window already full
+    screen (otherwise a white strip / mis-sized surface appears).
+  - The window is created screen-sized then made full screen, so leaving full
+    screen restores a real, visible frame (a never-shown frame made the app
+    invisible).
+  - Windows has no full-screen animation and per-frame `setBounds` stutters;
+    the window switches instantly and only the **content** zooms
+    (`_zoomed()` in `main.dart`).
+  - Window calls are wrapped in a timeout so a hung call can't block toggling.
+- **Soft edges everywhere:** `BackdropFilter` and `ShaderMask` both leave a
+  faint hard boundary on this renderer, so soft shapes are drawn as blurred
+  `BoxShadow`s. Translucent text colour double-draws overlapping glyphs
+  (bright dots in Devanagari) — words are drawn opaque and faded as a layer.
+- **Background banding:** fixed by a tiled noise texture; its pixels must be
+  *premultiplied* or the grain renders as full-strength static.
+- **Layout traps:** anything with `OverflowBox` inside the scrolling left
+  panel needs an explicit height.
+- **Brightness:** the app never changes it. Dimming on dark backgrounds comes
+  from Windows "Change brightness based on content" / AMD Vari-Bright.
+
+---
+
+## Debugging & tests
+
+```powershell
+cd lyrics_app
+flutter analyze
+flutter test          # parser, ranking, word timing, view sweep, click-to-seek
+```
+
+Release builds log to `%TEMP%\lyrics_app.log`: Flutter layout errors (which
+otherwise just make widgets vanish), auth/poll/control failures, F11/Esc and
+full-screen switch start/done.
