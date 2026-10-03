@@ -705,3 +705,18 @@ ssh krupal-win "w32tm /query /status"   # confirm a real time source
   force it back up.
 - Per-app capture for anything other than Spotify — needs a paid tool, see
   [Capturing one app only](#capturing-one-app-only).
+- **A GUI for the Mac side.** Snapweb (port 1780) already handles per-client
+  volume, mute, latency trim, and stream selection, so the gap is everything
+  *around* the server rather than the mixing:
+
+  - start/stop the stack, i.e. `start.sh` and `status.sh` behind buttons,
+    with the process/output-device state that `status.sh` prints
+  - switch the Mac's output device between Speakers and BlackHole, which is
+    what decides whether the `Spotify` or `Mac` stream is usable
+  - show whether the ROG is actually connected, and re-run its scheduled task
+    when it is not
+  - surface the "select Snapcast in Spotify" step, which is the one manual
+    action after every server restart
+
+  A menu-bar app is the natural shape — the common actions are start, check,
+  and switch output. Nothing here needs a web UI of its own.
