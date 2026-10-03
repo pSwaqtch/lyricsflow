@@ -15,9 +15,34 @@ MODE="spotify"
 
 say() { printf '\n=== %s ===\n' "$1"; }
 
+# The Mac side runs as two LaunchAgents (see launchd/ in this repo), so audio
+# survives quitting Terminal.app and comes back at login.
+#
+# This needs a real agent, not backgrounding. macOS tracks a "responsible
+# process" chain separately from Unix process groups: anything spawned from a
+# terminal stays Terminal.app's responsibility and dies when Terminal quits --
+# even with PPID 1, its own process group and no controlling tty. launchctl
+# submit was not enough either: those jobs are scoped LimitLoadToSessionType
+# = Aqua and carry no KeepAlive.
+#
+# This script now just (re)starts those agents. The menubar app
+# ("AudioSync Tray") does the same thing from the GUI.
+UID_NUM="$(id -u)"
+AGENTS="$HOME/Library/LaunchAgents"
+
+agent_up() {
+  local label="$1"
+  if launchctl print "gui/$UID_NUM/$label" >/dev/null 2>&1; then
+    launchctl kickstart -k "gui/$UID_NUM/$label" >/dev/null 2>&1
+  else
+    launchctl bootstrap "gui/$UID_NUM" "$AGENTS/$label.plist" >/dev/null 2>&1
+  fi
+}
+
 say "stopping anything already running"
-pkill -f "snapclient -h 127.0.0.1" 2>/dev/null || true
-pkill -f "snapserver -c" 2>/dev/null || true
+# bootout, not pkill: KeepAlive would respawn anything merely killed.
+launchctl bootout "gui/$UID_NUM/com.audiosync.client" 2>/dev/null || true
+launchctl bootout "gui/$UID_NUM/com.audiosync.server" 2>/dev/null || true
 sleep 2
 pkill -f "sox -q -t coreaudio" 2>/dev/null || true
 pkill -f "librespot" 2>/dev/null || true
@@ -35,7 +60,7 @@ else
 fi
 
 say "starting snapserver"
-nohup snapserver -c ./snapserver.conf > /tmp/snapserver.log 2>&1 &
+agent_up com.audiosync.server
 sleep 6
 
 if ! pgrep -f "snapserver -c" > /dev/null; then
@@ -46,7 +71,7 @@ fi
 
 if [[ "$MODE" == "spotify" ]]; then
   say "starting Mac client"
-  nohup snapclient -h 127.0.0.1 --hostID mac-local > /tmp/snapclient.log 2>&1 &
+  agent_up com.audiosync.client
   sleep 4
 else
   echo "(skipping Mac client: it would feed back into the BlackHole capture)"
