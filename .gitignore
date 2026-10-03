@@ -1,0 +1,6 @@
+# Runtime logs written by start.sh
+/tmp/
+*.log
+
+# Raw captures from measure-offset.py and manual diagnostics
+*.raw
