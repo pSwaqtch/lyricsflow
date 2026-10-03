@@ -74,7 +74,7 @@ clients, both on the `Spotify` stream. If a client sits on the wrong stream,
                                                  │
   system audio ──> BlackHole 2ch ──> sox ────────┤
                                                  │
-                          Mac (192.168.1.8) ── snapserver ──┬── snapclient (Mac → Speakers)
+                          Mac (z-mac.local) ── snapserver ──┬── snapclient (Mac → Speakers)
                                                             ├── snapclient (ROG, 192.168.1.10)
                                                             └── Snapdroid  (Android)   [pending]
 ```
@@ -99,7 +99,7 @@ that silences the Mac's own speakers (see
 
 | Device  | Role            | Address        | Autostart | Status |
 |---------|-----------------|----------------|-----------|--------|
-| Mac     | server + client | 192.168.1.8    | No        | Working |
+| Mac     | server + client | `z-mac.local`  | No        | Working |
 | ROG     | client          | 192.168.1.10   | Yes (task)| Working |
 | Android | client          | —              | —         | Not set up |
 
@@ -302,7 +302,7 @@ Note that `nc` is awkward here — group IDs are UUIDs containing `-`, which zsh
 tries to interpret. Use the Python form above.
 
 Web UI (Snapweb) for per-client volume and latency trim:
-<http://192.168.1.8:1780>
+<http://z-mac.local:1780>
 
 Check who is connected:
 
@@ -341,7 +341,7 @@ process:
 
 ```
 schtasks /Create /TN "Snapclient" ^
-  /TR "C:\snapcast\snapclient.exe -h 192.168.1.8 --hostID rog" ^
+  /TR "C:\snapcast\snapclient.exe -h z-mac.local --hostID rog" ^
   /SC ONLOGON /RL HIGHEST /F
 ```
 
@@ -401,7 +401,7 @@ per-application exception list.
 
 ## Android setup (pending)
 
-Install **Snapdroid** from the Play Store and point it at `192.168.1.8`, or let
+Install **Snapdroid** from the Play Store and point it at `z-mac.local`, or let
 it auto-discover. Expect to need more latency headroom than the wired clients —
 WiFi jitter is usually what forces the buffer up.
 
@@ -599,6 +599,26 @@ running, snapserver failed to launch it — check the server log.
 **The `Spotify` stream stays `idle`.** Nothing has connected to librespot
 yet. Selecting "Snapcast" in Spotify's picker is what starts it; the stream
 flips to `playing` once audio flows.
+
+**The ROG stops connecting after a reboot, but its process is running.**
+Almost certainly the Mac's IP changed — it is DHCP, and has moved before
+(192.168.1.8 → 192.168.1.5). A hardcoded `-h <ip>` in the scheduled task then
+points at nothing.
+
+```sh
+ipconfig getifaddr en0                                  # Mac's address now
+ssh krupal-win "powershell -NoProfile -Command \
+  \"Test-NetConnection -ComputerName z-mac.local -Port 1704 -InformationLevel Quiet\""
+```
+
+The task uses `-h z-mac.local` so mDNS tracks the address automatically. If it
+ever reverts to an IP, put the hostname back:
+
+```
+schtasks /Create /TN "Snapclient" ^
+  /TR "C:\snapcast\snapclient.exe -h z-mac.local --hostID rog" ^
+  /SC ONLOGON /RL HIGHEST /F
+```
 
 **A client shows `connected=False`.** On Windows this almost always means the
 process died with its SSH session. Use the scheduled task rather than launching
