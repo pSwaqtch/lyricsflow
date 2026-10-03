@@ -64,7 +64,7 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 - [x] Font family per script (Latin, Devanagari, Arabic, CJK, …), with
       fallbacks; detected script already exists (`scriptName` in `lyrics.dart`)
 - [x] Font weight (currently w800)
-- [ ] Optionally bundle a few good fonts (e.g. Noto Sans Devanagari) as assets
+- [ ] Optionally bundle a few good fonts (e.g. Noto Sans Devanagari) as assets *(deferred)*
       instead of relying on the OS fallback
 
 ### Background & visuals
@@ -142,25 +142,36 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
       scheme / app link redirect (e.g. `lyricsflow://callback`) via
       `flutter_web_auth_2` or `app_links`; register it in the Spotify
       dashboard. Keep loopback for desktop.
-- [ ] Store tokens securely (`flutter_secure_storage`: Keychain / Keystore)
-      instead of `shared_preferences`.
+- [x] Store tokens securely (`flutter_secure_storage`: Keychain / Keystore)
+      instead of `shared_preferences`. *Done: `token_store.dart`; older
+      saved logins are migrated, falls back to preferences if the secure
+      store is unavailable.*
 - [ ] Guard desktop-only code (`window_manager`, full-screen, edge hover) and
       design touch equivalents: swipe-in panels, tap to show controls,
-      landscape/portrait layouts, safe areas / notches.
-- [ ] Verify `wakelock_plus`, immersive mode and background polling behaviour
-      on mobile (app paused → stop polling).
+      landscape/portrait layouts, safe areas / notches. *Desktop code is
+      guarded and touch swipes open the panels; phone layouts left as they
+      are for now.*
+- [x] Verify `wakelock_plus`, immersive mode and background polling behaviour
+      on mobile (app paused → stop polling). *Done: polling and the lyrics
+      tick stop while the app is hidden; immersive mode and keep-awake are
+      re-applied when it returns.*
 
 ### Android
 
-- [ ] `INTERNET` permission in `src/main/AndroidManifest.xml` (debug-only now).
-- [ ] Release signing (upload keystore, `key.properties`, not committed).
+- [x] `INTERNET` permission in `src/main/AndroidManifest.xml` (debug-only now).
+- [x] Release signing (upload keystore, `key.properties`, not committed).
+      *Done: `android/key.properties` (git-ignored) or CI secrets; falls back
+      to the debug key when absent.*
 - [ ] `flutter build appbundle` → Google Play Console (internal testing →
       closed → production); target current API level requirements.
 
 ### iOS
 
 - [ ] Apple Developer Program membership, bundle id, signing & provisioning.
-- [ ] URL scheme for the auth redirect in `Info.plist`.
+- [x] URL scheme for the auth redirect in `Info.plist`. *Not needed:
+      `flutter_web_auth_2` uses ASWebAuthenticationSession, which handles
+      `lyricsflow://` without an Info.plist entry (untested until an iOS
+      build).*
 - [ ] `flutter build ipa` → TestFlight → App Store review.
 
 ### macOS
@@ -168,37 +179,42 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 - [x] Entitlements: `com.apple.security.network.client` (and `.server` only
       while loopback auth is used) in `DebugProfile`/`Release.entitlements`.
 - [x] macOS runner + Dart behaviour (native full screen, Settings… menu item,
-      hidden-at-launch window, `run.sh`). *Written on Windows — needs a test
-      run on a Mac.*
+      hidden-at-launch window, `run.sh`). *Tested on a Mac.*
 - [ ] Sign with Developer ID, **notarize** + staple for direct download
       (`.dmg`), and/or ship via the Mac App Store (sandbox rules apply).
 
 ### Windows
 
-- [ ] Release build includes `--no-tree-shake-icons` (see README gotchas) and
+- [x] Release build includes `--no-tree-shake-icons` (see README gotchas) and
       the client ID via `--dart-define`; ship the whole
       `build\windows\x64\runner\Release` folder (exe + DLLs + `data\`).
-- [ ] App metadata: product name, company, version, copyright in
+      *Done in CI (installer + zip).*
+- [x] App metadata: product name, company, version, copyright in
       `windows/runner/Runner.rc`; icon in `windows/runner/resources/app_icon.ico`.
-- [ ] Installer: **MSIX** (`msix` package; clean install/uninstall, auto-update
+- [x] Installer: **MSIX** (`msix` package; clean install/uninstall, auto-update
       via App Installer) or **Inno Setup** `.exe` for a classic installer;
-      Start-menu shortcut, uninstall entry.
-- [ ] Bundle / check the **VC++ runtime** (MSVC redistributable) on clean
-      machines.
+      Start-menu shortcut, uninstall entry. *Done: Inno Setup,
+      `windows/installer/lyricsflow.iss` (per-user, no admin). MSIX would
+      need a trusted signing certificate to install.*
+- [x] Bundle / check the **VC++ runtime** (MSVC redistributable) on clean
+      machines. *Done: the runtime DLLs ship next to the exe (installer and
+      zip).*
 - [ ] **Code signing** (OV/EV certificate or Azure Trusted Signing) so
       SmartScreen doesn't block the download.
 - [ ] Distribution: GitHub Releases and/or **Microsoft Store** (MSIX), plus
-      `winget` manifest for `winget install`.
+      `winget` manifest for `winget install`. *GitHub Releases done by CI on
+      tags; Store and winget still open.*
 - [ ] Test on a clean Windows 10 + 11 machine: HiDPI scaling, multi-monitor
       full screen, touchpad gestures, loopback login through the firewall
       (port 8888 prompt).
 
 ### Release pipeline
 
-- [ ] Versioning scheme (`pubspec.yaml` `version:`), changelog.
-- [ ] CI (e.g. GitHub Actions / Codemagic): analyze + test on every push,
+- [x] Versioning scheme (`pubspec.yaml` `version:`), changelog. *Done:
+      semver in `pubspec.yaml`, `CHANGELOG.md`, build number = CI run.*
+- [x] CI (e.g. GitHub Actions / Codemagic): analyze + test on every push,
       build signed artifacts per platform on tags. Secrets (Spotify client ID,
-      signing keys) only as CI secrets.
+      signing keys) only as CI secrets. *Done: `.github/workflows/build.yml`.*
 
 ---
 

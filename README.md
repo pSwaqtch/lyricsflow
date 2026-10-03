@@ -23,10 +23,14 @@ no key). Nothing lyric-related is stored in this repo.
 ├── app/                   Flutter app (the main thing)
 │   ├── lib/               all app code — see "Architecture"
 │   ├── test/              unit + widget tests
+│   ├── tool/              make_icons.dart (icon masters from the artwork)
 │   ├── windows/ macos/ …  platform runners (mostly `flutter create` output)
+│   │   └── windows/installer/lyricsflow.iss   Windows installer (Inno Setup)
 │   ├── run.ps1            run helper (Windows) that reads the client ID from ../.env.local
 │   └── run.sh             same for macOS / Linux
+├── .github/workflows/     CI: test every push, build + release on tags
 ├── lyricsflow-terminal.ps1 terminal version (Windows media controls + lrclib)
+├── CHANGELOG.md           release notes (one section per version)
 ├── .env.local             YOUR secrets — git-ignored, never commit
 └── README.md
 ```
@@ -41,7 +45,8 @@ no key). Nothing lyric-related is stored in this repo.
 |---|---|
 | Git | `winget install Git.Git` |
 | Flutter (stable) | `git clone -b stable https://github.com/flutter/flutter.git C:\src\flutter` and add `C:\src\flutter\bin` to PATH |
-| Visual Studio Build Tools + C++ workload | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` |
+| Visual Studio Build Tools + C++ workload + ATL | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --add Microsoft.VisualStudio.Component.VC.ATL --includeRecommended"` (ATL is needed by the secure-storage plugin) |
+| Inno Setup (only to build the installer) | `winget install JRSoftware.InnoSetup` |
 | Windows **Developer Mode** | `start ms-settings:developers` → on (plugins need symlinks) |
 
 Check with `flutter doctor` — the *Windows* and *Visual Studio* rows must be ✓.
@@ -82,12 +87,12 @@ flutter build windows --release --no-tree-shake-icons --dart-define=SPOTIFY_CLIE
 > `--no-tree-shake-icons` is **required** in release builds — see *Gotchas*.
 
 First launch shows **Connect Spotify** → browser login → back to the app.
-The refresh token is stored (shared_preferences); you'll be asked to log in
+The refresh token is kept in the OS secure store; you'll be asked to log in
 again only when the requested scopes change, or after you log out
 (Settings → Account). Logging out or switching account opens Spotify's
 account chooser (`show_dialog=true`) instead of reusing the browser session.
 
-## Setup (macOS) — written, not yet tested on a Mac
+## Setup (macOS)
 
 1. Xcode (App Store) + command-line tools: `xcode-select --install`, then
    `sudo xcodebuild -runFirstLaunch`. CocoaPods if Flutter asks for it
@@ -150,11 +155,12 @@ All logic lives in `app/lib/`:
 
 | File | Responsibility |
 |---|---|
-| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also log out / switch account, the settings overlay, and settings that need more than a rebuild (wakelock, re-timing lyrics, remembered window size). Also `log()` → `%TEMP%\lyricsflow.log`. |
-| `spotify.dart` | `SpotifyClient`: PKCE login via loopback HTTP server, token refresh, profile (`/me` → `SpotifyProfile`, Premium check), cancellable login, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. `NowPlaying` extrapolates position with a `Stopwatch` between polls. |
+| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also log out / switch account, the settings overlay, settings that need more than a rebuild (wakelock, re-timing lyrics, remembered window size), one-finger touch swipes, and pausing polling while the app is hidden (`AppLifecycleListener`). Also `log()` → `%TEMP%\lyricsflow.log`. |
+| `spotify.dart` | `SpotifyClient`: PKCE login (desktop: loopback HTTP server on 127.0.0.1:8888; Android/iOS: `flutter_web_auth_2` with `lyricsflow://callback`), token refresh (refresh token kept by `TokenStore`), profile (`/me` → `SpotifyProfile`, Premium check), cancellable login, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. `NowPlaying` extrapolates position with a `Stopwatch` between polls. |
 | `lyrics.dart` | lrclib fetch (`/api/get` + 2 searches in parallel), ranking (`rankLyrics`: duration ±3 s → native script → closest duration, de-duplicated), LRC parsing (incl. enhanced `<mm:ss>` word stamps), **word-timing estimation**, script detection, HTML-entity decoding. Pure Dart, unit-tested. |
 | `lyrics_view.dart` | The lyrics UI: centred auto-scroll (`Scrollable.ensureVisible`), distance blur/dim, per-frame active line (`Ticker`), per-word sweep (`ShaderMask`) + glow, instrumental dots, user-scroll "browsing" mode and click-to-seek. |
-| `panels.dart` | `EdgePanel` (hover/swipe side panel), `NowPlayingPanel` (left), `RightPanel` with tabs, soft-glow buttons (`_SoftIconButton`), soft hover rows (`_SoftHoverTile`), volume control. |
+| `panels.dart` | `EdgePanel` (hover/swipe side panel), `NowPlayingPanel` (left), `RightPanel` with tabs, volume control. |
+| `token_store.dart` | `TokenStore`: Spotify refresh token in the OS secure store (`flutter_secure_storage`; legacy keychain on macOS so no provisioning profile is needed), migrating older logins out of shared_preferences, falling back to them if the secure store is unavailable. |
 | `album_background.dart` | "Living" background: blurred, rotating copies of the cover + saturation/lift colour matrix + film-grain dithering. |
 | `progress_line.dart` | 1-physical-pixel progress hairline with a twinkling tip (`CustomPainter`, no rebuilds). |
 | `settings.dart` | `Settings` (immutable, every preference + defaults, tolerant JSON), `SettingsController` (live updates, debounced save to shared_preferences), `AppSettings` (InheritedNotifier; widgets read `AppSettings.of(context)`). |
@@ -247,12 +253,59 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
 
 ---
 
+## Releases & CI
+
+`.github/workflows/build.yml`:
+
+- **Every push / pull request:** `flutter analyze` + `flutter test`.
+- **Tag `v<version>` or manual run (Actions → build → Run workflow):** builds
+  the Windows installer + zip, a signed Android APK + App Bundle and a macOS
+  `.app` zip (unsigned). Tags also publish a GitHub Release with the
+  matching `CHANGELOG.md` section as notes.
+
+To release: move the *Unreleased* entries in `CHANGELOG.md` into a version
+section, set `version:` in `app/pubspec.yaml` to the same number, commit, then
+`git tag v<version> && git push origin v<version>`. CI fails if the tag and
+the pubspec version differ. The build number (Android `versionCode`) is the
+CI run number, so it always increases.
+
+Repository secrets: `SPOTIFY_CLIENT_ID`, and for Android signing
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD` (without them Android builds use the debug key).
+
+### Android signing
+
+The upload keystore lives outside the repo in
+`%USERPROFILE%\.lyricsflow\upload-keystore.jks`, with a copy of its
+`key.properties`. **Back both up somewhere safe:** a Play Store app can only be
+updated with the same key. `app/android/key.properties` (git-ignored) points
+local release builds at it; without that file release builds fall back to the
+debug key. A release-signed APK can't be installed over a debug-signed one:
+uninstall the old one first (that clears its login).
+
+### Windows installer (local)
+
+```powershell
+cd app
+flutter build windows --release --no-tree-shake-icons --dart-define=SPOTIFY_CLIENT_ID=<id>
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DAppVersion=1.0.0 windows\installer\lyricsflow.iss
+# -> build\installer\Lyricsflow-1.0.0-windows-setup.exe
+```
+
+Per-user install (no admin) to `%LOCALAPPDATA%\Programs\Lyricsflow`, Start
+menu shortcut, optional desktop shortcut, uninstall entry; the Visual C++
+runtime DLLs ship next to the exe. Unsigned, so SmartScreen warns until the
+installer is code-signed.
+
+---
+
 ## Roadmap
 
 Planned work is tracked in [TODO.md](TODO.md). Done: Spotify account info /
 log out / re-login, the settings screen, the app icon and identity, macOS
-support and mobile login. Next: phone layouts and public distributable builds
-for Windows, Android, iOS and macOS.
+support, mobile login, secure token storage, signed Android builds, the
+Windows installer and CI releases. Open: store submissions, code signing /
+notarization, Spotify extended quota and the lyrics-licensing question.
 
 ---
 
@@ -261,7 +314,7 @@ for Windows, Android, iOS and macOS.
 ```powershell
 cd app
 flutter analyze
-flutter test          # parser, ranking, word timing, highlight styles, settings, settings screen
+flutter test          # parser, ranking, word timing, highlight styles, settings, settings screen, token store
 ```
 
 Release builds log to `%TEMP%\lyricsflow.log`: Flutter layout errors (which

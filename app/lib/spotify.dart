@@ -9,6 +9,8 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'token_store.dart';
+
 /// Pass with: flutter run --dart-define=SPOTIFY_CLIENT_ID=xxxx
 const clientId = String.fromEnvironment('SPOTIFY_CLIENT_ID');
 const _port = 8888;
@@ -28,7 +30,6 @@ const _scopes = 'user-read-currently-playing user-read-playback-state '
     'user-modify-playback-state user-read-recently-played '
     'user-library-read user-library-modify '
     'user-read-email user-read-private';
-const _refreshKey = 'spotify_refresh_token';
 const _scopesKey = 'spotify_scopes';
 
 class SpotifyAuthException implements Exception {
@@ -151,6 +152,10 @@ class TrackSummary {
 /// Spotify Web API client using Authorization Code + PKCE with a loopback
 /// redirect, so no client secret is needed.
 class SpotifyClient {
+  SpotifyClient({TokenStore? tokens}) : _tokens = tokens ?? TokenStore();
+
+  /// Refresh token persistence (OS secure store).
+  final TokenStore _tokens;
   String? _access, _refresh;
   DateTime _expiry = DateTime(0);
 
@@ -159,7 +164,7 @@ class SpotifyClient {
   Future<bool> restore() async {
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString(_scopesKey) != _scopes) return false;
-    _refresh = prefs.getString(_refreshKey);
+    _refresh = await _tokens.read();
     return _refresh != null;
   }
 
@@ -167,8 +172,8 @@ class SpotifyClient {
     await _cancelLogin();
     _access = _refresh = null;
     _expiry = DateTime(0);
+    await _tokens.delete();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_refreshKey);
     await prefs.remove(_scopesKey);
   }
 
@@ -308,8 +313,7 @@ class SpotifyClient {
     final refresh = j['refresh_token'] as String?;
     if (refresh != null) {
       _refresh = refresh;
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_refreshKey, refresh);
+      await _tokens.write(refresh);
     }
   }
 

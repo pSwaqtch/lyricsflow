@@ -174,6 +174,7 @@ class _LyricsScreenState extends State<LyricsScreen>
   void initState() {
     super.initState();
     widget.settings.addListener(_onSettings);
+    _lifecycle = AppLifecycleListener(onHide: _onHidden, onShow: _onShown);
     // Global key handler: unlike Shortcuts widgets it doesn't depend on
     // keyboard focus, which panel buttons/sliders/tabs take away when clicked.
     HardwareKeyboard.instance.addHandler(_onKey);
@@ -206,12 +207,38 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   void _start() {
     _setPhase(_Phase.running);
-    _poll();
     _loadProfile();
+    _startTimers();
+  }
+
+  void _startTimers() {
+    _poll();
     _pollTimer?.cancel();
     _tickTimer?.cancel();
     _pollTimer = Timer.periodic(_pollInterval, (_) => _poll());
     _tickTimer = Timer.periodic(_tickInterval, (_) => _tick());
+  }
+
+  // --- app hidden / shown (backgrounded on mobile, minimised on desktop) ---
+
+  late final AppLifecycleListener _lifecycle;
+
+  /// Nothing is visible: stop polling Spotify and ticking the lyrics, so a
+  /// backgrounded phone app uses no network or battery.
+  void _onHidden() {
+    _pollTimer?.cancel();
+    _tickTimer?.cancel();
+    _pollTimer = _tickTimer = null;
+  }
+
+  /// Visible again: refresh at once and resume. Android drops immersive mode
+  /// and the keep-awake flag with the window, so re-apply them.
+  void _onShown() {
+    if (_phase == _Phase.running && _pollTimer == null) _startTimers();
+    if (!_isDesktop) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    }
+    if (_s.keepAwake) unawaited(WakelockPlus.enable());
   }
 
   /// Why the last login attempt failed, shown under the Connect button.
@@ -778,6 +805,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     _errorTimer?.cancel();
     _saveSize?.cancel();
     widget.settings.removeListener(_onSettings);
+    _lifecycle.dispose();
     HardwareKeyboard.instance.removeHandler(_onKey);
     if (_isDesktop) windowManager.removeListener(this);
     _zoom.dispose();
