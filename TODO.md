@@ -105,16 +105,17 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 - [x] Design an original app icon (lyrics / sound-wave motif). It must **not**
       use Spotify's logo, name or green per Spotify's branding guidelines.
       *Done: chrome music-note + lyric-lines artwork
-      (`lyrics_app/assets/icon/source.png`).*
-- [ ] Pick a public app name without "Spotify" in it (e.g. "… for Spotify"
-      wording only as allowed by the guidelines). *Chosen: **Lyricflow**
-      (not applied yet).*
+      (`app/assets/icon/source.png`).*
+- [x] Pick a public app name without "Spotify" in it (e.g. "… for Spotify"
+      wording only as allowed by the guidelines). *Done: **Lyricsflow** (repo,
+      package `lyricsflow`, window titles, store labels).*
 - [x] Generate all sizes with `flutter_launcher_icons` (Windows `.ico`,
       macOS `AppIcon.appiconset`, iOS `AppIcon`, Android adaptive icon +
       monochrome for Android 13+ themed icons).
-- [ ] Replace the placeholder bundle / application id `com.example.lyrics_app`
+- [x] Replace the placeholder bundle / application id `com.example.lyrics_app`
       on every platform (Android `applicationId`, iOS/macOS
       `PRODUCT_BUNDLE_IDENTIFIER`), window title, `pubspec.yaml` description.
+      *Done: `com.krupalvirani.lyricsflow` everywhere.*
 
 ---
 
@@ -138,7 +139,7 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 - [x] **Mobile-friendly auth:** the loopback `HttpServer` redirect
       (`127.0.0.1:8888`) won't work reliably on iOS/Android. Use a custom
-      scheme / app link redirect (e.g. `lyricsapp://callback`) via
+      scheme / app link redirect (e.g. `lyricsflow://callback`) via
       `flutter_web_auth_2` or `app_links`; register it in the Spotify
       dashboard. Keep loopback for desktop.
 - [ ] Store tokens securely (`flutter_secure_storage`: Keychain / Keystore)

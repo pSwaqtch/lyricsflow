@@ -1,0 +1,46 @@
+name: lyricsflow
+description: Lyricsflow — full-screen live synced lyrics for whatever Spotify is playing.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  crypto: ^3.0.3
+  shared_preferences: ^2.2.0
+  url_launcher: ^6.2.0
+  window_manager: ^0.4.0
+  wakelock_plus: ^1.2.0
+  characters: ^1.4.1
+  flutter_web_auth_2: ^5.1.0
+
+dev_dependencies:
+  flutter_launcher_icons: ^0.14.4
+  flutter_lints: ^6.0.0
+  flutter_test:
+    sdk: flutter
+  image: ^4.10.1
+
+flutter:
+  uses-material-design: true
+
+# App icons: masters are built from assets/icon/source.png by
+# `dart run tool/make_icons.dart`, then `dart run flutter_launcher_icons`.
+# The Windows .ico (multi-size) is written by make_icons.dart itself.
+flutter_launcher_icons:
+  image_path: assets/icon/icon_plate.png
+  android: true
+  adaptive_icon_background: "#0B0B10"
+  adaptive_icon_foreground: assets/icon/icon_foreground.png
+  adaptive_icon_monochrome: assets/icon/icon_monochrome.png
+  ios: true
+  image_path_ios: assets/icon/icon_full.png
+  remove_alpha_ios: true
+  background_color_ios: "#0B0B10"
+  macos:
+    generate: true
+    image_path: assets/icon/icon_plate.png

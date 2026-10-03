@@ -1,7 +1,7 @@
-# Spotify Live Lyrics
+# Lyricsflow
 
 Full-screen, Apple Music–style **live synced lyrics** for whatever Spotify is
-playing. A Flutter desktop app (Windows primary; macOS/Linux/Android/iOS
+playing. A Flutter app for Windows, macOS and Android (iOS and Linux
 scaffolding present) plus a small PowerShell terminal version.
 
 - Plain, distraction-free screen: just the lyrics over a slowly moving,
@@ -20,13 +20,13 @@ no key). Nothing lyric-related is stored in this repo.
 
 ```
 .
-├── lyrics_app/            Flutter app (the main thing)
+├── app/                   Flutter app (the main thing)
 │   ├── lib/               all app code — see "Architecture"
 │   ├── test/              unit + widget tests
 │   ├── windows/ macos/ …  platform runners (mostly `flutter create` output)
 │   ├── run.ps1            run helper (Windows) that reads the client ID from ../.env.local
 │   └── run.sh             same for macOS / Linux
-├── live-lyrics.ps1        terminal version (Windows media controls + lrclib)
+├── lyricsflow-terminal.ps1 terminal version (Windows media controls + lrclib)
 ├── .env.local             YOUR secrets — git-ignored, never commit
 └── README.md
 ```
@@ -50,7 +50,7 @@ Check with `flutter doctor` — the *Windows* and *Visual Studio* rows must be �
 
 1. <https://developer.spotify.com/dashboard> → **Create app**, select **Web API**.
 2. Redirect URIs, exactly: `http://127.0.0.1:8888/callback` (desktop: loopback
-   server) and `lyricsapp://callback` (Android / iOS: the browser hands the
+   server) and `lyricsflow://callback` (Android / iOS: the browser hands the
    login straight back to the app via `flutter_web_auth_2`)
 3. Copy the **Client ID**. (The secret is **not** needed — the app uses PKCE.)
 4. Development-mode apps only work for users added under *User Management*
@@ -66,7 +66,7 @@ SPOTIFY_CLIENT_ID=your_client_id_here
 ### 4. Run
 
 ```powershell
-cd lyrics_app
+cd app
 flutter pub get
 .\run.ps1            # debug
 .\run.ps1 -Release   # smooth, what you'd normally use
@@ -76,7 +76,7 @@ Or build an exe:
 
 ```powershell
 flutter build windows --release --no-tree-shake-icons --dart-define=SPOTIFY_CLIENT_ID=<id>
-# -> build\windows\x64\runner\Release\lyrics_app.exe
+# -> build\windows\x64\runner\Release\lyricsflow.exe
 ```
 
 > `--no-tree-shake-icons` is **required** in release builds — see *Gotchas*.
@@ -98,7 +98,7 @@ account chooser (`show_dialog=true`) instead of reusing the browser session.
 4. Run:
 
    ```bash
-   cd lyrics_app
+   cd app
    flutter pub get
    ./run.sh             # debug
    ./run.sh --release   # release
@@ -108,7 +108,7 @@ account chooser (`show_dialog=true`) instead of reusing the browser session.
 
    ```bash
    flutter build macos --release --no-tree-shake-icons --dart-define=SPOTIFY_CLIENT_ID=<id>
-   # -> build/macos/Build/Products/Release/lyrics_app.app
+   # -> build/macos/Build/Products/Release/Lyricsflow.app
    ```
 
 On macOS: settings are also in the app menu (**Settings… ⌘,**), full screen
@@ -118,7 +118,7 @@ open the side panels.
 ### Terminal version
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\live-lyrics.ps1   # Ctrl+C to quit
+powershell -ExecutionPolicy Bypass -File .\lyricsflow-terminal.ps1   # Ctrl+C to quit
 ```
 
 Reads track + position from Windows media controls (SMTC), no Spotify login.
@@ -146,11 +146,11 @@ Reads track + position from Windows media controls (SMTC), no Spotify login.
 
 ## Architecture (for picking up the codebase)
 
-All logic lives in `lyrics_app/lib/`:
+All logic lives in `app/lib/`:
 
 | File | Responsibility |
 |---|---|
-| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also log out / switch account, the settings overlay, and settings that need more than a rebuild (wakelock, re-timing lyrics, remembered window size). Also `log()` → `%TEMP%\lyrics_app.log`. |
+| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also log out / switch account, the settings overlay, and settings that need more than a rebuild (wakelock, re-timing lyrics, remembered window size). Also `log()` → `%TEMP%\lyricsflow.log`. |
 | `spotify.dart` | `SpotifyClient`: PKCE login via loopback HTTP server, token refresh, profile (`/me` → `SpotifyProfile`, Premium check), cancellable login, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. `NowPlaying` extrapolates position with a `Stopwatch` between polls. |
 | `lyrics.dart` | lrclib fetch (`/api/get` + 2 searches in parallel), ranking (`rankLyrics`: duration ±3 s → native script → closest duration, de-duplicated), LRC parsing (incl. enhanced `<mm:ss>` word stamps), **word-timing estimation**, script detection, HTML-entity decoding. Pure Dart, unit-tested. |
 | `lyrics_view.dart` | The lyrics UI: centred auto-scroll (`Scrollable.ensureVisible`), distance blur/dim, per-frame active line (`Ticker`), per-word sweep (`ShaderMask`) + glow, instrumental dots, user-scroll "browsing" mode and click-to-seek. |
@@ -186,7 +186,7 @@ Settings → Lyrics → Timing offset (default +100 ms).
 
 ### App icon
 
-The artwork is `lyrics_app/assets/icon/source.png` (chrome glyph on white).
+The artwork is `app/assets/icon/source.png` (chrome glyph on white).
 `dart run tool/make_icons.dart` cuts it out (transparent background, no white
 fringe), builds the masters in `assets/icon/` and the multi-size Windows
 `app_icon.ico`; `dart run flutter_launcher_icons` then generates the Android
@@ -241,7 +241,7 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
   windowed and enters full screen after the window is shown (a hidden window
   can't). The runner starts the window hidden (`hiddenWindowAtLaunch`) so
   Dart shows it once sized. The template's *Preferences…* menu item is renamed
-  *Settings…* and forwarded to Dart over the `lyrics_app/menu` channel,
+  *Settings…* and forwarded to Dart over the `lyricsflow/menu` channel,
   because the native menu eats ⌘, before Flutter sees it. The sandbox needs
   `network.client` (Spotify, lrclib) and `network.server` (loopback login).
 
@@ -250,20 +250,20 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
 ## Roadmap
 
 Planned work is tracked in [TODO.md](TODO.md). Done: Spotify account info /
-log out / re-login and the settings screen. Next: an app icon and identity
-(name: Lyricflow), and public distributable builds for Windows, Android, iOS
-and macOS.
+log out / re-login, the settings screen, the app icon and identity, macOS
+support and mobile login. Next: phone layouts and public distributable builds
+for Windows, Android, iOS and macOS.
 
 ---
 
 ## Debugging & tests
 
 ```powershell
-cd lyrics_app
+cd app
 flutter analyze
 flutter test          # parser, ranking, word timing, highlight styles, settings, settings screen
 ```
 
-Release builds log to `%TEMP%\lyrics_app.log`: Flutter layout errors (which
+Release builds log to `%TEMP%\lyricsflow.log`: Flutter layout errors (which
 otherwise just make widgets vanish), auth/poll/control failures, F11/Esc and
 full-screen switch start/done.
