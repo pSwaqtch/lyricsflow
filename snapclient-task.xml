@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>Snapcast client - connects to z-mac.local, restarts on failure</Description>
+    <Description>Snapcast client - connects to z-mac.local, restarts on failure. Launched via snapclient-hidden.vbs so no console window appears; logs to C:\snapcast\client.log</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger><Enabled>true</Enabled></LogonTrigger>
@@ -37,8 +37,8 @@
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>C:\snapcast\snapclient.exe</Command>
-      <Arguments>-h z-mac.local --hostID rog</Arguments>
+      <Command>wscript.exe</Command>
+      <Arguments>C:\snapcast\snapclient-hidden.vbs</Arguments>
     </Exec>
   </Actions>
 </Task>
