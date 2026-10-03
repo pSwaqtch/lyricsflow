@@ -58,14 +58,22 @@ Verify everything came up:
 ./status.sh
 ```
 
-Expect: two streams (`Spotify` `playing`, `Mac` `idle`) and two connected
-clients, both on the `Spotify` stream. If a client sits on the wrong stream,
-`./status.sh --spotify` moves both to it.
+Expect two connected clients, both on the `Spotify` stream. If a client sits
+on the wrong stream, `./status.sh --spotify` moves both to it.
 
-> **Why `Mac` shows `idle`:** that stream captures the BlackHole device, and
-> with system output on the Speakers nothing routes there. That is expected —
-> the two sources are mutually exclusive in practice. See
-> [Local playback on the Mac](#local-playback-on-the-mac).
+Stream states depend on what is playing:
+
+| Stream | State | Meaning |
+|---|---|---|
+| `Spotify` | `idle` | No Spotify Connect session — pick "Snapcast" in Spotify |
+| `Spotify` | `playing` | Connected and streaming |
+| `Mac` | `playing` | Normal: sox always captures, even silence |
+
+`Mac` reads `playing` whenever the server is up, because sox delivers a
+continuous stream regardless of whether anything is routed to BlackHole.
+
+The two sources are mutually exclusive in practice — see
+[Local playback on the Mac](#local-playback-on-the-mac).
 
 ## Topology
 
@@ -140,9 +148,12 @@ dns-sd -B _spotify-connect._tcp        # expect an entry named "Snapcast"
 If "Snapcast" does not appear in Spotify's picker: both must be on the same
 LAN, and the app sometimes needs a restart to re-scan.
 
-> librespot outputs a fixed **44100:16:2**; snapserver converts to the 48000
-> stream. That conversion happens inside Snapcast, not in the flaky
-> avfoundation path, so it is unrelated to the resampling problems below.
+> librespot outputs a fixed **44100:16:2**, and that is what clients receive
+> on this stream — snapserver does not upconvert it to match the `Mac`
+> stream's 48000. Clients negotiate 44100 and their output device resamples if
+> needed (the ROG's WASAPI device reports accepting 48000). This is unrelated
+> to the avfoundation resampling problems below, which were a *rate deficit*,
+> not a rate mismatch.
 
 ## How the Mac capture works
 
@@ -344,6 +355,25 @@ schtasks /Create /TN "Snapclient" ^
   /TR "C:\snapcast\snapclient.exe -h z-mac.local --hostID rog" ^
   /SC ONLOGON /RL HIGHEST /F
 ```
+
+The task created that way carries two defaults that eventually kill the
+client, so it is now defined from XML instead (`snapclient-task.xml` in this
+repo):
+
+- **`ExecutionTimeLimit`** defaults to **72 hours**, after which Windows stops
+  the task even though nothing is wrong. Set to `PT0S` (no limit).
+- **No restart on failure.** Added `RestartOnFailure` at 1-minute intervals,
+  so a dropped connection or crash recovers on its own.
+
+Install or reinstall it with:
+
+```
+schtasks /Create /TN Snapclient /XML C:\Windows\Temp\snapclient-task.xml /F
+```
+
+> The XML must be **UTF-16 with a BOM** or `schtasks` rejects it as
+> *"malformed / one root element"*. `iconv -t UTF-16LE` is not enough — it
+> omits the BOM. Use Python's `.encode('utf-16')`, which includes it.
 
 Two constraints forced this:
 
@@ -619,6 +649,25 @@ schtasks /Create /TN "Snapclient" ^
   /TR "C:\snapcast\snapclient.exe -h z-mac.local --hostID rog" ^
   /SC ONLOGON /RL HIGHEST /F
 ```
+
+The task created that way carries two defaults that eventually kill the
+client, so it is now defined from XML instead (`snapclient-task.xml` in this
+repo):
+
+- **`ExecutionTimeLimit`** defaults to **72 hours**, after which Windows stops
+  the task even though nothing is wrong. Set to `PT0S` (no limit).
+- **No restart on failure.** Added `RestartOnFailure` at 1-minute intervals,
+  so a dropped connection or crash recovers on its own.
+
+Install or reinstall it with:
+
+```
+schtasks /Create /TN Snapclient /XML C:\Windows\Temp\snapclient-task.xml /F
+```
+
+> The XML must be **UTF-16 with a BOM** or `schtasks` rejects it as
+> *"malformed / one root element"*. `iconv -t UTF-16LE` is not enough — it
+> omits the BOM. Use Python's `.encode('utf-16')`, which includes it.
 
 **A client shows `connected=False`.** On Windows this almost always means the
 process died with its SSH session. Use the scheduled task rather than launching

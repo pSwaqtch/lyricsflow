@@ -4,3 +4,4 @@
 
 # Raw captures from measure-offset.py and manual diagnostics
 *.raw
+.DS_Store
