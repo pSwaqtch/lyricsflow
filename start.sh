@@ -61,9 +61,9 @@ fi
 if [[ "$MODE" == "spotify" ]]; then
   ./status.sh --spotify
   say "pointing Spotify at Snapcast"
-  # librespot re-registers on every restart, so the Web API can only see it
-  # once the Spotify app has handed it credentials over zeroconf. If this
-  # fails, pick "Snapcast" once in the app's device picker.
+  # librespot signs in with a cached OAuth credential, so it is API-visible
+  # as soon as it starts. If that credential is missing this fails, and the
+  # fallback below covers it -- see snapserver.conf for how to mint a new one.
   ./spotify-device.sh || cat <<'EOF'
 
 Next: open Spotify, click the device picker (speaker icon, bottom right)

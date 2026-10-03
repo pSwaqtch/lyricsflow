@@ -133,11 +133,16 @@ Playback control moves to Spotify Connect — the Mac's Spotify app becomes a
 remote, and audio no longer comes out of the app locally. It comes back via
 snapclient like any other client.
 
-**Auth is zeroconf, not a login.** librespot advertises itself on the LAN and
-the Spotify app authenticates it, so no credentials appear in the config.
-This is the practical path: librespot 0.8 removed username/password auth
-entirely (Spotify retired that API), leaving only interactive OAuth, which
-zeroconf sidesteps.
+**Auth is a cached OAuth credential.** librespot 0.8 removed username/password
+auth entirely (Spotify retired that API), leaving interactive OAuth — but it
+is interactive only once, and `--system-cache` persists the result so later
+starts sign in on their own. No credentials appear in the config; they live in
+`~/.cache/librespot/credentials.json`.
+
+Zeroconf discovery still works alongside it (the device shows up in the app's
+picker either way), but signing in is what registers librespot against the
+account, which is what makes it reachable from the Web API — see
+[Switching devices from the terminal](#switching-devices-from-the-terminal).
 
 Verify it is advertising:
 
@@ -175,16 +180,17 @@ token minted for other scopes returns `401 Permissions missing`. The cached
 token lands in `.spotify-token.json` (gitignored, chmod 600) and refreshes
 itself from then on.
 
-> **A zeroconf device is invisible to the Web API until the Spotify app
-> adopts it.** librespot advertises over mDNS, and only once the app hands it
-> credentials does it register against the account — so `GET
-> /me/player/devices` cannot see it before that. `dns-sd -B
-> _spotify-connect._tcp` showing `Snapcast` while `--list` does not is exactly
-> this state, not a fault.
+> **A zeroconf device is invisible to the Web API until it authenticates
+> against the account.** librespot advertises over mDNS, but `GET
+> /me/player/devices` only lists devices registered server-side — so with
+> zeroconf-only auth, `dns-sd -B _spotify-connect._tcp` shows `Snapcast`
+> while `--list` does not, and the switch fails after every restart.
 >
-> In practice: after any librespot restart (every `./start.sh`), pick
-> "Snapcast" once in the app. From then on this script switches to it freely.
-> `start.sh` falls back to printing the manual instruction when it cannot.
+> This is why librespot runs with a cached OAuth credential
+> (`--system-cache`, see `snapserver.conf`). It signs in at startup, so the
+> device is API-visible immediately and no picking in the app is ever needed.
+> If `--list` stops showing `Snapcast`, the credential is likely gone — mint
+> it again with the command in `snapserver.conf`.
 
 Transfer needs an **active playback session** — with nothing playing anywhere,
 Spotify returns 404. It is also Premium-only.
