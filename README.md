@@ -705,18 +705,36 @@ ssh krupal-win "w32tm /query /status"   # confirm a real time source
   force it back up.
 - Per-app capture for anything other than Spotify — needs a paid tool, see
   [Capturing one app only](#capturing-one-app-only).
-- **A GUI for the Mac side.** Snapweb (port 1780) already handles per-client
-  volume, mute, latency trim, and stream selection, so the gap is everything
-  *around* the server rather than the mixing:
+- **A cross-platform GUI to manage the whole system.** Today every operation
+  is split across a terminal on the Mac, `ssh` into the ROG, `schtasks`, and
+  Snapweb — with different tools for each machine. One control surface should
+  cover both.
 
-  - start/stop the stack, i.e. `start.sh` and `status.sh` behind buttons,
-    with the process/output-device state that `status.sh` prints
-  - switch the Mac's output device between Speakers and BlackHole, which is
-    what decides whether the `Spotify` or `Mac` stream is usable
-  - show whether the ROG is actually connected, and re-run its scheduled task
-    when it is not
-  - surface the "select Snapcast in Spotify" step, which is the one manual
-    action after every server restart
+  Snapweb (port 1780) already does the *mixing*: per-client volume, mute,
+  latency trim, and stream selection. Do not rebuild that. The gap is
+  everything Snapweb has no concept of — services, devices, and host state:
 
-  A menu-bar app is the natural shape — the common actions are start, check,
-  and switch output. Nothing here needs a web UI of its own.
+  | Area | Mac | Windows (ROG) |
+  |---|---|---|
+  | Service | start/stop snapserver + snapclient (`start.sh`) | start/stop the `Snapclient` scheduled task |
+  | Service health | are sox and librespot alive? | is the task `Running`, and what was `Last Result`? |
+  | Audio device | switch output Speakers ↔ BlackHole (`SwitchAudioSource`) | pick snapclient's output (`--list`, `-s <index>`) |
+  | Autostart | launchd plists (not yet written) | task XML: time limit, restart-on-failure |
+  | Reachability | — | is the server resolvable as `z-mac.local`, and is 1704 open? |
+
+  Also worth surfacing: the "select Snapcast in Spotify" step, which is the
+  one manual action after every server restart, and the buffer/latency values
+  that currently require editing `snapserver.conf` by hand.
+
+  **Build notes.** The server already exposes everything about clients and
+  streams over JSON-RPC on **1705** — `Server.GetStatus`, `Group.SetStream`,
+  `Client.SetVolume`, `Client.SetLatency` — so client-side state needs no new
+  agent. What is *not* covered is host-level state: process control, audio
+  device selection, and autostart config on each machine. That is the part
+  needing either an agent per host or (simpler) SSH, which already works to
+  the ROG and is what `start.sh` uses.
+
+  Shape: a small cross-platform app (Tauri/Electron, or SwiftUI + a Windows
+  agent) reading 1705 for the live picture and shelling out for host actions.
+  A Mac menu-bar item would cover the common path — start, check, switch
+  output — with a fuller window for device and autostart management.
