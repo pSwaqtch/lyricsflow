@@ -24,10 +24,6 @@ class LyricLine {
 
 const _headers = {'User-Agent': 'lyrics_app (spotify-unofficial-sdk)'};
 
-/// Prefer lyrics in the song's own script (Devanagari, Arabic, kana…) over
-/// romanized copies, matching what Spotify itself shows.
-const preferNativeScript = true;
-
 Future<Object?> _getJson(Uri uri) async {
   try {
     final res = await http.get(uri, headers: _headers);
@@ -54,6 +50,19 @@ class LyricsOption {
   late final List<LyricLine> lines = parseLrc(_lrc);
   late final String script = scriptName(_lrc);
   int get lineCount => lines.where((l) => l.text.isNotEmpty).length;
+
+  List<LyricLine>? _timed;
+  WordTiming? _timedWith;
+
+  /// [lines] with word timing estimated using [timing] (cached per timing).
+  List<LyricLine> linesFor(WordTiming timing) {
+    if (timing == WordTiming.standard) return lines;
+    if (_timedWith != timing) {
+      _timed = parseLrc(_lrc, timing: timing);
+      _timedWith = timing;
+    }
+    return _timed!;
+  }
 }
 
 final _entity = RegExp(r'&(#\d+|#x[0-9a-fA-F]+|amp|lt|gt|quot|apos);');
@@ -65,7 +74,9 @@ String decodeHtmlEntities(String s) => s.replaceAllMapped(_entity, (m) {
       if (e.startsWith('#x')) {
         return String.fromCharCode(int.parse(e.substring(2), radix: 16));
       }
-      if (e.startsWith('#')) return String.fromCharCode(int.parse(e.substring(1)));
+      if (e.startsWith('#')) {
+        return String.fromCharCode(int.parse(e.substring(1)));
+      }
       return _named[e]!;
     });
 
@@ -76,6 +87,7 @@ Future<List<LyricsOption>> fetchLyricsOptions({
   required String artist,
   required String album,
   required int durationMs,
+  bool preferNativeScript = true,
 }) async {
   // lrclib often holds several uploads of one song (original script,
   // romanized, other edits), so collect them all and choose.
@@ -99,19 +111,35 @@ Future<List<LyricsOption>> fetchLyricsOptions({
         ...r.whereType<Map<String, dynamic>>(),
   ];
   return [
-    for (final c in rankLyrics(candidates, durationMs / 1000)) LyricsOption(c),
+    for (final c in rankLyrics(candidates, durationMs / 1000,
+        preferNativeScript: preferNativeScript))
+      LyricsOption(c),
   ];
 }
 
 final _scripts = <String, RegExp>{
   for (final s in [
-    'Latin', 'Devanagari', 'Arabic', 'Han', 'Hangul', 'Cyrillic', 'Gurmukhi',
-    'Gujarati', 'Bengali', 'Tamil', 'Telugu', 'Kannada', 'Malayalam', 'Thai',
-    'Hebrew', 'Greek',
+    'Latin',
+    'Devanagari',
+    'Arabic',
+    'Han',
+    'Hangul',
+    'Cyrillic',
+    'Gurmukhi',
+    'Gujarati',
+    'Bengali',
+    'Tamil',
+    'Telugu',
+    'Kannada',
+    'Malayalam',
+    'Thai',
+    'Hebrew',
+    'Greek',
   ])
     s: RegExp('\\p{Script=$s}', unicode: true),
 };
-final _kana = RegExp(r'[\p{Script=Hiragana}\p{Script=Katakana}]', unicode: true);
+final _kana =
+    RegExp(r'[\p{Script=Hiragana}\p{Script=Katakana}]', unicode: true);
 
 /// Human name of the dominant writing system in [text], e.g. "Devanagari".
 String scriptName(String text) {
@@ -140,15 +168,18 @@ double nativeScriptShare(String text) {
 
 /// The best synced-lyrics candidate (first of [rankLyrics]), or null.
 Map<String, dynamic>? pickBestLyrics(
-        List<Map<String, dynamic>> candidates, double durationSec) =>
-    rankLyrics(candidates, durationSec).firstOrNull;
+        List<Map<String, dynamic>> candidates, double durationSec,
+        {bool preferNativeScript = true}) =>
+    rankLyrics(candidates, durationSec, preferNativeScript: preferNativeScript)
+        .firstOrNull;
 
 /// Synced candidates, best first: duration within 3s of the track, then (if
 /// [preferNativeScript]) the song's own script over romanized text, then the
 /// closest duration; ties keep lrclib's order. Uploads with identical lyrics
 /// text are collapsed into one.
 List<Map<String, dynamic>> rankLyrics(
-    List<Map<String, dynamic>> candidates, double durationSec) {
+    List<Map<String, dynamic>> candidates, double durationSec,
+    {bool preferNativeScript = true}) {
   final seen = <String>{};
   final synced = [
     for (final c in candidates)
@@ -179,7 +210,8 @@ List<Map<String, dynamic>> rankLyrics(
     });
   return [
     for (final (_, c) in ranked)
-      if (seen.add((c['syncedLyrics'] as String).replaceAll(_space, ' ').trim()))
+      if (seen
+          .add((c['syncedLyrics'] as String).replaceAll(_space, ' ').trim()))
         c,
   ];
 }
@@ -194,8 +226,9 @@ int _ms(Match m) =>
 /// Parses LRC text. Supports several timestamps on one line
 /// ("[00:12.00][00:45.00] text") and enhanced LRC word stamps
 /// ("[00:12.00] <00:12.00> word <00:12.40> word"). Without word stamps,
-/// word timing is estimated from word length.
-List<LyricLine> parseLrc(String? lrc) {
+/// word timing is estimated from word length using [timing].
+List<LyricLine> parseLrc(String? lrc,
+    {WordTiming timing = WordTiming.standard}) {
   if (lrc == null) return const [];
   final raw = <(int, String)>[];
   for (final line in const LineSplitter().convert(lrc)) {
@@ -210,11 +243,12 @@ List<LyricLine> parseLrc(String? lrc) {
 
   return [
     for (var i = 0; i < raw.length; i++)
-      _buildLine(raw[i].$1, raw[i].$2, i + 1 < raw.length ? raw[i + 1].$1 : null),
+      _buildLine(raw[i].$1, raw[i].$2,
+          i + 1 < raw.length ? raw[i + 1].$1 : null, timing),
   ];
 }
 
-LyricLine _buildLine(int start, String body, int? next) {
+LyricLine _buildLine(int start, String body, int? next, WordTiming timing) {
   final text = body.replaceAll(_wordStamp, ' ').replaceAll(_space, ' ').trim();
   if (text.isEmpty) {
     return LyricLine(start, '', endMs: next ?? start + 3000);
@@ -231,7 +265,7 @@ LyricLine _buildLine(int start, String body, int? next) {
       if (seg.isEmpty) continue; // a trailing stamp just marks the end
       final s = _ms(stamps[i]);
       final e = hasNext ? _ms(stamps[i + 1]) : min(next ?? s + 800, s + 1500);
-      words.addAll(_spread(seg, s, max(e, s + 100)));
+      words.addAll(_spread(seg, s, max(e, s + 100), timing));
     }
     if (words.isNotEmpty) {
       return LyricLine(start, text, endMs: words.last.endMs, words: words);
@@ -244,7 +278,8 @@ LyricLine _buildLine(int start, String body, int? next) {
   final slowest = 1000 + _letters(text) * 450;
   final gap = next == null ? slowest : next - start - _tailMs;
   final int end = start + max(300, min(slowest, gap));
-  return LyricLine(start, text, endMs: end, words: _spread(text, start, end));
+  return LyricLine(start, text,
+      endMs: end, words: _spread(text, start, end, timing));
 }
 
 /// Breath left before the next line starts.
@@ -284,35 +319,61 @@ int syllables(String word) {
   return core.characters.length;
 }
 
-// Timing weights, in "syllable" units.
+/// Word-timing weights, in "syllable" units. User-tunable in Settings.
+class WordTiming {
+  const WordTiming({
+    this.commaPause = 1.2,
+    this.stopPause = 2.0,
+    this.lastWordHold = 1.0,
+  });
+
+  static const standard = WordTiming();
+
+  /// Silent gap after , ; : – —
+  final double commaPause;
+
+  /// Silent gap after . ! ? …
+  final double stopPause;
+
+  /// Extra weight on the last word: singers tend to hold the end of a line.
+  final double lastWordHold;
+
+  @override
+  bool operator ==(Object other) =>
+      other is WordTiming &&
+      other.commaPause == commaPause &&
+      other.stopPause == stopPause &&
+      other.lastWordHold == lastWordHold;
+
+  @override
+  int get hashCode => Object.hash(commaPause, stopPause, lastWordHold);
+}
+
 const _wordBase = 0.6; // every word gets at least a short beat
-const _lastWordHold = 1.0; // singers tend to hold the end of a line
-const _commaPause = 1.2; // after , ; : – —
-const _stopPause = 2.0; // after . ! ? …
 
 final _stopEnd = RegExp(r'[.!?…।]+["”’)\]]*$');
 final _commaEnd = RegExp(r'[,;:،、，–—-]+["”’)\]]*$');
 
-double _pauseAfter(String word) => _stopEnd.hasMatch(word)
-    ? _stopPause
+double _pauseAfter(String word, WordTiming t) => _stopEnd.hasMatch(word)
+    ? t.stopPause
     : _commaEnd.hasMatch(word)
-        ? _commaPause
+        ? t.commaPause
         : 0;
 
 /// Splits [text] into words and shares [start]..[end] between them by sung
 /// syllables, leaving silent gaps after commas / full stops and holding the
 /// last word a little longer.
-List<LyricWord> _spread(String text, int start, int end) {
+List<LyricWord> _spread(String text, int start, int end, WordTiming timing) {
   final tokens = splitWords(text);
   if (tokens.isEmpty) return const [];
   final last = tokens.length - 1;
   final weights = [
     for (var i = 0; i < tokens.length; i++)
-      _wordBase + syllables(tokens[i]) + (i == last ? _lastWordHold : 0),
+      _wordBase + syllables(tokens[i]) + (i == last ? timing.lastWordHold : 0),
   ];
   final pauses = [
     for (var i = 0; i < tokens.length; i++)
-      i == last ? 0.0 : _pauseAfter(tokens[i]),
+      i == last ? 0.0 : _pauseAfter(tokens[i], timing),
   ];
   final total = weights.fold<double>(0, (s, w) => s + w) +
       pauses.fold<double>(0, (s, p) => s + p);

@@ -3,7 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'lyrics.dart';
-import 'lyrics_view.dart' show resumeFollowAfter;
+import 'settings.dart';
+import 'soft_widgets.dart';
 import 'spotify.dart';
 
 const _panelFade = Duration(milliseconds: 260);
@@ -21,6 +22,8 @@ class EdgePanel extends StatefulWidget {
     required this.child,
     this.onOpen,
     this.verticalPadding = 36,
+    this.hoverOpens = true,
+    this.autoHide = const Duration(milliseconds: 3500),
   });
 
   final bool left;
@@ -31,6 +34,13 @@ class EdgePanel extends StatefulWidget {
 
   /// Called each time the panel opens (e.g. to refresh what it shows).
   final VoidCallback? onOpen;
+
+  /// Whether touching the screen edge with the pointer opens the panel.
+  /// When false it only opens via [EdgePanelState.peek] (swipes).
+  final bool hoverOpens;
+
+  /// How long a peeked (swipe-opened) panel stays without the pointer on it.
+  final Duration autoHide;
 
   @override
   State<EdgePanel> createState() => EdgePanelState();
@@ -56,11 +66,11 @@ class EdgePanelState extends State<EdgePanel> {
   }
 
   /// Opens without the pointer at the edge (e.g. a two-finger swipe). It
-  /// closes again after the same idle time the lyrics wait before following
-  /// the song, unless the pointer moves onto it.
+  /// closes again after [EdgePanel.autoHide] (the same idle time the lyrics
+  /// wait before following the song), unless the pointer moves onto it.
   void peek() {
     _show();
-    if (!_hovered) _scheduleHide(resumeFollowAfter);
+    if (!_hovered) _scheduleHide(widget.autoHide);
   }
 
   bool get isOpen => _open;
@@ -122,15 +132,19 @@ class EdgePanelState extends State<EdgePanel> {
       right: left ? null : 0,
       top: 0,
       bottom: 0,
-      width: _open ? width : _edgeHotZone,
+      width: _open
+          ? width
+          : widget.hoverOpens
+              ? _edgeHotZone
+              : 0,
       child: TapRegion(
         onTapOutside: (_) => _scheduleHide(),
         child: MouseRegion(
           onEnter: (_) {
             _hovered = true;
-            _show();
+            if (_open || widget.hoverOpens) _show();
           },
-          onHover: (_) => _show(),
+          onHover: (_) => _open || widget.hoverOpens ? _show() : null,
           onExit: (_) {
             _hovered = false;
             _scheduleHide();
@@ -175,7 +189,14 @@ class NowPlayingPanel extends StatefulWidget {
     this.liked,
     this.onToggleLike,
     this.error,
+    this.canControl = true,
+    this.onOpenSettings,
   });
+
+  /// False on Spotify Free: play/pause/seek/volume/skip are greyed out
+  /// (Spotify only allows them for Premium accounts).
+  final bool canControl;
+  final VoidCallback? onOpenSettings;
 
   /// Whether the current song is in Liked Songs (null while unknown).
   final bool? liked;
@@ -206,10 +227,13 @@ const _timeStyle = TextStyle(
 /// slider with the current value next to it.
 class _VolumeControl extends StatefulWidget {
   const _VolumeControl({
+    this.enabled = true,
     required this.value,
     required this.onChanged,
     required this.onToggleMute,
   });
+
+  final bool enabled;
 
   /// 0-100, or null when the device doesn't allow remote volume.
   final double? value;
@@ -245,7 +269,7 @@ class _VolumeControlState extends State<_VolumeControl> {
   @override
   Widget build(BuildContext context) {
     final v = widget.value;
-    final enabled = v != null;
+    final enabled = widget.enabled && v != null;
     final icon = v == null
         ? Icons.volume_off_rounded
         : v == 0
@@ -260,7 +284,7 @@ class _VolumeControlState extends State<_VolumeControl> {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _SoftIconButton(
+          SoftIconButton(
             onTap: enabled ? widget.onToggleMute : null,
             icon: Icon(icon),
           ),
@@ -280,7 +304,7 @@ class _VolumeControlState extends State<_VolumeControl> {
                   children: [
                     Expanded(
                       child: SliderTheme(
-                        data: _sliderTheme(context),
+                        data: softSliderTheme(context),
                         child: Slider(
                           value: (v ?? 0).clamp(0, 100),
                           max: 100,
@@ -302,97 +326,6 @@ class _VolumeControlState extends State<_VolumeControl> {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-SliderThemeData _sliderTheme(BuildContext context) =>
-    SliderTheme.of(context).copyWith(
-      trackHeight: 4,
-      activeTrackColor: Colors.white,
-      inactiveTrackColor: Colors.white24,
-      thumbColor: Colors.white,
-      overlayColor: Colors.white12,
-      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-      showValueIndicator: ShowValueIndicator.never,
-    );
-
-/// Icon control with a soft hover: a blurred white glow fades in behind the
-/// icon (no hard-edged Material hover circle) and the icon brightens.
-/// [restGlow] > 0 keeps a glow even without hover (the play/pause button).
-class _SoftIconButton extends StatefulWidget {
-  const _SoftIconButton({
-    required this.icon,
-    required this.onTap,
-    this.dimension = 44,
-    this.iconSize = 24,
-    this.restGlow = 0,
-    this.hoverGlow = 0.16,
-    this.color = Colors.white70,
-  });
-
-  final Widget icon;
-  final VoidCallback? onTap; // null = disabled
-  final double dimension, iconSize, restGlow, hoverGlow;
-  final Color color;
-
-  @override
-  State<_SoftIconButton> createState() => _SoftIconButtonState();
-}
-
-class _SoftIconButtonState extends State<_SoftIconButton> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onTap != null;
-    final hot = _hover && enabled;
-    final d = widget.dimension;
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: SizedBox.square(
-          dimension: d,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                curve: Curves.easeOut,
-                width: d,
-                height: d,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.white.withValues(
-                          alpha: hot ? widget.hoverGlow : widget.restGlow),
-                      blurRadius: d * 0.42,
-                      spreadRadius: -d * 0.1,
-                    ),
-                  ],
-                ),
-              ),
-              IconTheme(
-                data: IconThemeData(
-                  size: widget.iconSize,
-                  color: !enabled
-                      ? Colors.white24
-                      : hot
-                          ? Colors.white
-                          : widget.color,
-                ),
-                child: widget.icon,
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -459,9 +392,25 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
   @override
   Widget build(BuildContext context) {
     final now = widget.now;
+    final settings = AppSettings.of(context);
+    final can = widget.canControl;
     if (now == null) {
-      return const Center(
-        child: Text('Nothing playing', style: TextStyle(color: Colors.white54)),
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Nothing playing',
+                style: TextStyle(color: Colors.white54)),
+            if (widget.onOpenSettings != null) ...[
+              const SizedBox(height: 12),
+              SoftIconButton(
+                tooltip: 'Settings (Ctrl+,)',
+                onTap: widget.onOpenSettings,
+                icon: const Icon(Icons.settings_rounded),
+              ),
+            ],
+          ],
+        ),
       );
     }
     final total = now.durationMs.toDouble().clamp(1.0, double.infinity);
@@ -519,86 +468,89 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
                           const TextStyle(color: Colors.white38, fontSize: 13)),
                 const SizedBox(height: 18),
                 SliderTheme(
-                  data: _sliderTheme(context),
+                  data: softSliderTheme(context),
                   child: Slider(
                     value: pos,
                     max: total,
-                    onChanged: (v) => setState(() => _drag = v),
+                    onChanged: can ? (v) => setState(() => _drag = v) : null,
                     onChangeEnd: (v) {
                       widget.onSeek(v.round());
                       setState(() => _drag = null);
                     },
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  // Click either time to switch the right one between time left and
-                  // total length, like VLC.
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => setState(() => _showTotal = !_showTotal),
-                    child: MouseRegion(
-                      cursor: SystemMouseCursors.click,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(_fmt(pos.round()), style: _timeStyle),
-                          Text(
-                            _showTotal
-                                ? _fmt(total.round())
-                                : '-${_fmt((total - pos).round())}',
-                            style: _timeStyle,
-                          ),
-                        ],
+                if (settings.showTimes)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    // Click either time to switch the right one between time left and
+                    // total length, like VLC.
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _showTotal = !_showTotal),
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(_fmt(pos.round()), style: _timeStyle),
+                            Text(
+                              _showTotal
+                                  ? _fmt(total.round())
+                                  : '-${_fmt((total - pos).round())}',
+                              style: _timeStyle,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
                 const SizedBox(height: 14),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    _SoftIconButton(
+                    SoftIconButton(
                       dimension: 52,
                       iconSize: 34,
                       color: Colors.white,
-                      onTap: widget.onPrevious,
+                      onTap: can ? widget.onPrevious : null,
                       icon: const Icon(Icons.skip_previous_rounded),
                     ),
                     const SizedBox(width: 14),
-                    _SoftIconButton(
+                    SoftIconButton(
                       dimension: 64,
                       iconSize: 40,
                       color: Colors.white,
                       restGlow: 0.2,
                       hoverGlow: 0.3,
-                      onTap: widget.onPlayPause,
+                      onTap: can ? widget.onPlayPause : null,
                       icon: Icon(now.isPlaying
                           ? Icons.pause_rounded
                           : Icons.play_arrow_rounded),
                     ),
                     const SizedBox(width: 14),
-                    _SoftIconButton(
+                    SoftIconButton(
                       dimension: 52,
                       iconSize: 34,
                       color: Colors.white,
-                      onTap: widget.onNext,
+                      onTap: can ? widget.onNext : null,
                       icon: const Icon(Icons.skip_next_rounded),
                     ),
                   ],
                 ),
                 const SizedBox(height: 10),
-                // Volume on the left, full-screen toggle on the right.
+                // Volume on the left; like, full screen and settings on the right.
                 Row(
                   children: [
-                    _VolumeControl(
-                      value: volume,
-                      onChanged: _changeVolume,
-                      onToggleMute: () => _toggleMute(volume ?? 0),
-                    ),
+                    if (settings.showVolume)
+                      _VolumeControl(
+                        enabled: can,
+                        value: volume,
+                        onChanged: _changeVolume,
+                        onToggleMute: () => _toggleMute(volume ?? 0),
+                      ),
                     const Spacer(),
-                    if (widget.onToggleLike != null)
-                      _SoftIconButton(
+                    if (settings.showLike && widget.onToggleLike != null)
+                      SoftIconButton(
                         color: widget.liked == true
                             ? Colors.white
                             : Colors.white70,
@@ -616,15 +568,29 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
                           ),
                         ),
                       ),
-                    if (widget.onToggleFullScreen != null)
-                      _SoftIconButton(
+                    if (settings.showFullScreenButton &&
+                        widget.onToggleFullScreen != null)
+                      SoftIconButton(
                         onTap: widget.onToggleFullScreen,
                         icon: Icon(widget.isFullScreen
                             ? Icons.fullscreen_exit_rounded
                             : Icons.fullscreen_rounded),
                       ),
+                    if (widget.onOpenSettings != null)
+                      SoftIconButton(
+                        tooltip: 'Settings (Ctrl+,)',
+                        onTap: widget.onOpenSettings,
+                        icon: const Icon(Icons.settings_rounded),
+                      ),
                   ],
                 ),
+                if (!can) ...[
+                  const SizedBox(height: 12),
+                  const Text(
+                      'Spotify Free: play, pause, skip, seek and volume can only '
+                      'be controlled from Spotify itself (Premium needed here).',
+                      style: TextStyle(color: Colors.white38, fontSize: 12)),
+                ],
                 if (widget.error != null) ...[
                   const SizedBox(height: 12),
                   Text(widget.error!,
@@ -641,61 +607,6 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
 }
 
 /// Compact row for a queued / recently played track.
-/// Clickable row with a soft hover: a faint blurred glow fades in behind it
-/// (no ripple or hard-edged hover box). [selected] keeps a stronger glow.
-class _SoftHoverTile extends StatefulWidget {
-  const _SoftHoverTile({
-    required this.child,
-    required this.onTap,
-    this.selected = false,
-  });
-
-  final Widget child;
-  final VoidCallback? onTap;
-  final bool selected;
-
-  @override
-  State<_SoftHoverTile> createState() => _SoftHoverTileState();
-}
-
-class _SoftHoverTileState extends State<_SoftHoverTile> {
-  bool _hover = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onTap != null;
-    final glow = widget.selected
-        ? 0.12
-        : _hover && enabled
-            ? 0.07
-            : 0.0;
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      onEnter: (_) => setState(() => _hover = true),
-      onExit: (_) => setState(() => _hover = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.white.withValues(alpha: glow),
-                blurRadius: 28,
-                spreadRadius: -8,
-              ),
-            ],
-          ),
-          child: widget.child,
-        ),
-      ),
-    );
-  }
-}
-
 class _TrackRow extends StatelessWidget {
   const _TrackRow({required this.track, this.onTap});
   final TrackSummary track;
@@ -703,7 +614,7 @@ class _TrackRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      _SoftHoverTile(onTap: onTap, child: _row());
+      SoftHoverTile(onTap: onTap, child: _row());
 
   // Sized to match the lyrics-version tiles in the same panel.
   Widget _row() => Padding(
@@ -792,8 +703,12 @@ class RightPanel extends StatefulWidget {
 }
 
 class _RightPanelState extends State<RightPanel> {
-  static const _tabs = ['Lyrics', 'Up next', 'Recent'];
-  int _tab = 0;
+  static const _labels = {
+    RightTab.lyrics: 'Lyrics',
+    RightTab.upNext: 'Up next',
+    RightTab.recent: 'Recent',
+  };
+  RightTab _tab = RightTab.lyrics;
 
   // Layout of the full-height panel: tabs float near the top, lists run the
   // whole height underneath them and fade out at both ends.
@@ -806,21 +721,27 @@ class _RightPanelState extends State<RightPanel> {
   @override
   Widget build(BuildContext context) {
     const pad = EdgeInsets.only(top: _listTop, bottom: _bottomFade);
-    final content = switch (_tab) {
-      0 => _LyricsVersions(
+    final shown = [
+      for (final t in RightTab.values)
+        if (AppSettings.of(context).rightTabs.contains(t)) t,
+    ];
+    if (shown.isEmpty) shown.add(RightTab.lyrics);
+    final tab = shown.contains(_tab) ? _tab : shown.first;
+    final content = switch (tab) {
+      RightTab.lyrics => _LyricsVersions(
           options: widget.options,
           selected: widget.selected,
           loading: widget.loading,
           onSelect: widget.onSelect,
           padding: pad,
         ),
-      1 => _TrackList(
+      RightTab.upNext => _TrackList(
           tracks: widget.upNext,
           empty: 'Your queue is empty.',
           onTap: widget.onPlayUpNext,
           padding: pad,
         ),
-      _ => _TrackList(
+      RightTab.recent => _TrackList(
           tracks: widget.recent,
           empty: 'Nothing played yet.',
           onTap: widget.onPlayRecent,
@@ -874,7 +795,7 @@ class _RightPanelState extends State<RightPanel> {
                 fit: StackFit.expand,
                 children: [...previous, if (current != null) current],
               ),
-              child: KeyedSubtree(key: ValueKey(_tab), child: content),
+              child: KeyedSubtree(key: ValueKey(tab), child: content),
             ),
           ),
         ),
@@ -883,115 +804,13 @@ class _RightPanelState extends State<RightPanel> {
           left: 0,
           right: 0,
           height: _tabsHeight,
-          child: _Tabs(
-            labels: _tabs,
-            index: _tab,
-            onTap: (i) => setState(() => _tab = i),
+          child: SoftTabs(
+            labels: [for (final t in shown) _labels[t]!],
+            index: shown.indexOf(tab),
+            onTap: (i) => setState(() => _tab = shown[i]),
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Pill-style tab bar; the selected pill slides between tabs.
-class _Tabs extends StatelessWidget {
-  const _Tabs({required this.labels, required this.index, required this.onTap});
-
-  final List<String> labels;
-  final int index;
-  final ValueChanged<int> onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 40,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          // Soft tinted backdrop drawn as a blurred shape (like a shadow), so
-          // it fades out on every side with no edge at all. Masks and
-          // BackdropFilter both left a faint hard boundary on Windows.
-          Positioned.fill(
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.white.withValues(alpha: 0.11),
-                      blurRadius: 26,
-                      spreadRadius: -2,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(4),
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final w = box.maxWidth / labels.length;
-                return Stack(
-                  children: [
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 260),
-                      curve: Curves.easeOutCubic,
-                      left: w * index,
-                      width: w,
-                      top: 0,
-                      bottom: 0,
-                      // Selected tab: a soft blurred shape (like a shadow) so
-                      // it fades out on every side; a gradient clipped to the
-                      // box left flat, hard top and bottom edges.
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.white.withValues(alpha: 0.2),
-                              blurRadius: 14,
-                              spreadRadius: -3,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        for (var i = 0; i < labels.length; i++)
-                          Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTap: () => onTap(i),
-                              child: MouseRegion(
-                                cursor: SystemMouseCursors.click,
-                                child: Center(
-                                  child: AnimatedDefaultTextStyle(
-                                    duration: const Duration(milliseconds: 200),
-                                    style: TextStyle(
-                                      color: i == index
-                                          ? Colors.white
-                                          : Colors.white54,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                    child: Text(labels[i]),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -1122,7 +941,7 @@ class _VersionTile extends StatelessWidget {
 
     // Selected version: a soft glow behind it rather than a solid box; no
     // ripple / hover rectangle either (both draw hard edges).
-    return _SoftHoverTile(
+    return SoftHoverTile(
       onTap: onTap,
       selected: selected,
       child: Padding(

@@ -8,25 +8,27 @@ Planned features. See [README.md](README.md) for the current architecture.
 
 Show who is signed in and let the user switch or sign out.
 
-- [ ] **Fetch the profile** — `GET /v1/me` in `SpotifyClient` (`spotify.dart`):
+- [x] **Fetch the profile** — `GET /v1/me` in `SpotifyClient` (`spotify.dart`):
   - display name, profile picture (`images`), profile URL
   - email (needs scope `user-read-email`)
   - country, subscription (`product`: premium / free), followers
     (need `user-read-private`)
   - ⚠️ Check which fields `/me` still returns for Development Mode apps after
     the Feb 2026 Web API changes; hide anything missing instead of failing.
+    *Done in code: every field is optional (`SpotifyProfile`) and missing
+    ones are hidden; still worth confirming against a live Dev Mode app.*
   - Adding scopes forces one re-login automatically (stored-scopes check).
-- [ ] **Account section** (in the Settings screen, and/or a small avatar in the
+- [x] **Account section** (in the Settings screen, and/or a small avatar in the
       left panel): picture, name, email, plan badge (Premium / Free).
   - Free accounts: explain that play/pause/seek/volume/skip need Premium, and
     grey those controls out instead of failing on click.
-- [ ] **Log out** — clear the stored refresh token + scopes
+- [x] **Log out** — clear the stored refresh token + scopes
       (`SpotifyClient.logout()` already exists), stop polling, return to the
       "Connect Spotify" screen.
-- [ ] **Re-login / switch account** — log out, then start the PKCE flow again.
+- [x] **Re-login / switch account** — log out, then start the PKCE flow again.
       Pass `show_dialog=true` to `/authorize` so Spotify offers to pick a
       different account instead of silently reusing the browser session.
-- [ ] Clear per-account caches on logout (lyrics-version choices are keyed by
+- [x] Clear per-account caches on logout (lyrics-version choices are keyed by
       track, so they can stay; queue/recent/liked state must reset).
 
 ---
@@ -42,59 +44,59 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 ### Lyrics (the main screen)
 
-- [ ] **Highlight style**
+- [x] **Highlight style**
   - *Flow* — continuous left→right sweep through each word (current)
   - *Discrete words* — each word lights up whole when it starts
   - *Line only* — whole line lights up, no per-word timing
-- [ ] Glow on/off and strength; word lift on/off
-- [ ] Text alignment: centre (current) / left (Apple Music)
-- [ ] Text size (scale factor on top of the width-based size)
-- [ ] Blur + dimming of inactive lines on/off, dim level
-- [ ] Number of surrounding lines visible (or "compact" mode)
-- [ ] Timing offset slider (replaces the `_leadMs` constant, ± seconds)
-- [ ] Word-timing tuning (advanced): comma/stop pauses, last-word hold
-- [ ] Instrumental dots on/off
-- [ ] Lyrics source preference: prefer native script / prefer romanized
+- [x] Glow on/off and strength; word lift on/off
+- [x] Text alignment: centre (current) / left (Apple Music)
+- [x] Text size (scale factor on top of the width-based size)
+- [x] Blur + dimming of inactive lines on/off, dim level
+- [x] Number of surrounding lines visible (or "compact" mode)
+- [x] Timing offset slider (replaces the `_leadMs` constant, ± seconds)
+- [x] Word-timing tuning (advanced): comma/stop pauses, last-word hold
+- [x] Instrumental dots on/off
+- [x] Lyrics source preference: prefer native script / prefer romanized
       (replaces `preferNativeScript`)
 
 ### Fonts per language / script
 
-- [ ] Font family per script (Latin, Devanagari, Arabic, CJK, …), with
+- [x] Font family per script (Latin, Devanagari, Arabic, CJK, …), with
       fallbacks; detected script already exists (`scriptName` in `lyrics.dart`)
-- [ ] Font weight (currently w800)
+- [x] Font weight (currently w800)
 - [ ] Optionally bundle a few good fonts (e.g. Noto Sans Devanagari) as assets
       instead of relying on the OS fallback
 
 ### Background & visuals
 
-- [ ] Background: living album art (current) / static blurred cover /
+- [x] Background: living album art (current) / static blurred cover /
       solid colour / pure black
-- [ ] Background motion speed, darkness tint, colour boost, grain on/off
-- [ ] **Sparkle progress line** at the bottom: on/off, brightness,
+- [x] Background motion speed, darkness tint, colour boost, grain on/off
+- [x] **Sparkle progress line** at the bottom: on/off, brightness,
       twinkle on/off
-- [ ] **Buttons: soft glow (current) vs solid** (filled play button, solid
+- [x] **Buttons: soft glow (current) vs solid** (filled play button, solid
       selected tab / tiles)
 
 ### Panels & controls
 
-- [ ] Enable/disable the **left panel** and **right panel** individually
-- [ ] Panel open triggers: edge hover / two-finger swipe / both
-- [ ] Auto-hide delay for swipe-opened panels (now 3.5 s, shared with
+- [x] Enable/disable the **left panel** and **right panel** individually
+- [x] Panel open triggers: edge hover / two-finger swipe / both
+- [x] Auto-hide delay for swipe-opened panels (now 3.5 s, shared with
       lyrics re-follow)
-- [ ] Right panel tabs to show (Lyrics / Up next / Recent)
-- [ ] Toggle individual controls: volume, like, full-screen button, times
+- [x] Right panel tabs to show (Lyrics / Up next / Recent)
+- [x] Toggle individual controls: volume, like, full-screen button, times
 
 ### Window & behaviour
 
-- [ ] Start in full screen or windowed; remember last window size
-- [ ] Double-click toggles full screen on/off
-- [ ] Keep screen awake on/off (wakelock)
-- [ ] Keyboard shortcuts on/off (Space / arrows / F11 / Esc)
-- [ ] Reset all settings to defaults
+- [x] Start in full screen or windowed; remember last window size
+- [x] Double-click toggles full screen on/off
+- [x] Keep screen awake on/off (wakelock)
+- [x] Keyboard shortcuts on/off (Space / arrows / F11 / Esc)
+- [x] Reset all settings to defaults
 
 ### Account
 
-- [ ] The account section from §1 (profile, log out, switch account)
+- [x] The account section from §1 (profile, log out, switch account)
 
 ---
 
@@ -103,7 +105,8 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 - [ ] Design an original app icon (lyrics / sound-wave motif). It must **not**
       use Spotify's logo, name or green per Spotify's branding guidelines.
 - [ ] Pick a public app name without "Spotify" in it (e.g. "… for Spotify"
-      wording only as allowed by the guidelines).
+      wording only as allowed by the guidelines). *Chosen: **Lyricflow**
+      (not applied yet).*
 - [ ] Generate all sizes with `flutter_launcher_icons` (Windows `.ico`,
       macOS `AppIcon.appiconset`, iOS `AppIcon`, Android adaptive icon +
       monochrome for Android 13+ themed icons).
@@ -195,10 +198,10 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 ## Notes for implementation
 
-- Many current tunables are top-level constants (`_leadMs`, `_dim`, `_edge`,
-  `_glowRiseMs`, `_tailMs`, `_wordBase`, `_commaPause`, …); move the
-  user-facing ones into the settings model.
-- Settings UI should follow the app's "no hard edges" style: soft glows,
-  faded backgrounds, no Material outlines/ripples.
-- Add tests for the settings model (load/save/defaults) and for each lyrics
-  highlight style.
+- ~~Move user-facing tunables into the settings model~~ — done (`settings.dart`).
+  Internal animation constants (`_edge`, `_glowRiseMs`, `_tailMs`,
+  `_wordBase`, …) stay as constants.
+- Settings UI follows the "no hard edges" style (`soft_widgets.dart`).
+- Tests: `test/settings_test.dart` (model, load/save/defaults, word timing,
+  profile parsing), `test/settings_screen_test.dart` (every section at
+  desktop + phone width), highlight styles in `test/lyrics_view_test.dart`.

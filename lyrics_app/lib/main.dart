@@ -14,15 +14,28 @@ import 'lyrics.dart';
 import 'panels.dart';
 import 'progress_line.dart';
 import 'lyrics_view.dart';
+import 'settings.dart';
+import 'settings_screen.dart';
+import 'soft_widgets.dart';
 import 'spotify.dart';
 
-/// Highlight lines slightly early so they feel in time with the vocals.
-const _leadMs = 100;
 const _pollInterval = Duration(milliseconds: 1500);
 const _tickInterval = Duration(milliseconds: 50);
 
 final _isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 const _windowedSize = Size(1280, 800);
+const _windowSizeKey = 'window_size';
+
+/// Last windowed size the user left the app at, if remembered.
+Future<Size?> _savedWindowSize() async {
+  final parts = (await SharedPreferences.getInstance())
+      .getString(_windowSizeKey)
+      ?.split(',')
+      .map(double.tryParse)
+      .toList();
+  if (parts == null || parts.length != 2 || parts.contains(null)) return null;
+  return Size(parts[0]!, parts[1]!);
+}
 
 /// Appends to `%TEMP%/lyrics_app.log` so problems are visible in release builds.
 void log(String message) {
@@ -41,23 +54,27 @@ Future<void> main() async {
     log('flutter error: ${details.exceptionAsString()}');
     FlutterError.presentError(details);
   };
+  final settings = SettingsController();
+  await settings.load();
+  final s = settings.value;
   if (_isDesktop) {
     await windowManager.ensureInitialized();
-    // Start the windowed frame at screen size: leaving full screen restores
-    // this frame, and being screen-sized means the first exit doesn't snap
-    // small before the shrink animation runs.
     final display = WidgetsBinding.instance.platformDispatcher.displays.first;
     final screen = display.size / display.devicePixelRatio;
+    final saved = s.rememberWindowSize ? await _savedWindowSize() : null;
     await windowManager.waitUntilReadyToShow(
       WindowOptions(
         backgroundColor: Colors.black,
         title: 'Lyrics',
-        // A real windowed frame to return to: without it, leaving full screen
-        // restores a never-shown window and the app becomes invisible.
-        size: screen,
+        // Starting full screen: create the windowed frame at screen size.
+        // Leaving full screen restores this frame, and being screen-sized
+        // means the first exit doesn't snap small before the shrink
+        // animation runs; without a real frame, leaving full screen restores
+        // a never-shown window and the app becomes invisible.
+        size: s.startFullScreen ? screen : (saved ?? _windowedSize),
         minimumSize: const Size(480, 360),
         center: true,
-        fullScreen: true,
+        fullScreen: s.startFullScreen,
       ),
       () async {
         await windowManager.show();
@@ -67,19 +84,24 @@ Future<void> main() async {
   } else {
     await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
   }
-  unawaited(WakelockPlus.enable());
-  runApp(const LyricsApp());
+  if (s.keepAwake) unawaited(WakelockPlus.enable());
+  runApp(LyricsApp(settings: settings));
 }
 
 class LyricsApp extends StatelessWidget {
-  const LyricsApp({super.key});
+  const LyricsApp({super.key, required this.settings});
+
+  final SettingsController settings;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark().copyWith(scaffoldBackgroundColor: Colors.black),
-      home: const LyricsScreen(),
+    return AppSettings(
+      controller: settings,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData.dark().copyWith(scaffoldBackgroundColor: Colors.black),
+        home: LyricsScreen(settings: settings),
+      ),
     );
   }
 }
@@ -87,7 +109,9 @@ class LyricsApp extends StatelessWidget {
 enum _Phase { loading, needsLogin, running }
 
 class LyricsScreen extends StatefulWidget {
-  const LyricsScreen({super.key});
+  const LyricsScreen({super.key, required this.settings});
+
+  final SettingsController settings;
 
   @override
   State<LyricsScreen> createState() => _LyricsScreenState();
@@ -108,16 +132,41 @@ class _LyricsScreenState extends State<LyricsScreen>
   String? _controlError;
   List<TrackSummary> _upNext = const [], _recent = const [];
   bool? _liked; // current song in Liked Songs? null while unknown
+  SpotifyProfile? _profile;
+  bool _settingsOpen = false;
+
+  /// After an explicit log out, the next login lets the user pick an account.
+  bool _chooseAccount = false;
   Timer? _pollTimer, _tickTimer, _errorTimer;
+
+  Settings get _s => widget.settings.value;
+  late Settings _applied = _s;
+
+  /// Settings that need more than a rebuild: wakelock, re-timing the lyrics,
+  /// re-ranking lyrics versions.
+  void _onSettings() {
+    final old = _applied, s = _applied = _s;
+    if (s.keepAwake != old.keepAwake) {
+      unawaited(s.keepAwake ? WakelockPlus.enable() : WakelockPlus.disable());
+    }
+    if (s.wordTiming != old.wordTiming && _options.isNotEmpty) {
+      _showVersion(_selected);
+    }
+    if (s.preferNativeScript != old.preferNativeScript && _now != null) {
+      _loadLyrics(_now!);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    widget.settings.addListener(_onSettings);
     // Global key handler: unlike Shortcuts widgets it doesn't depend on
     // keyboard focus, which panel buttons/sliders/tabs take away when clicked.
     HardwareKeyboard.instance.addHandler(_onKey);
     if (_isDesktop) {
       windowManager.addListener(this);
+      _savedWindowSize().then((s) => _rememberedSize = s);
       // Reflect the real window state in the full-screen button.
       windowManager.isFullScreen().then((fs) {
         if (mounted) setState(() => _fullScreen = fs);
@@ -138,18 +187,66 @@ class _LyricsScreenState extends State<LyricsScreen>
   void _start() {
     _setPhase(_Phase.running);
     _poll();
+    _loadProfile();
+    _pollTimer?.cancel();
+    _tickTimer?.cancel();
     _pollTimer = Timer.periodic(_pollInterval, (_) => _poll());
     _tickTimer = Timer.periodic(_tickInterval, (_) => _tick());
   }
 
-  Future<void> _login() async {
+  Future<void> _login({bool? chooseAccount}) async {
     try {
-      await _spotify.login();
+      await _spotify.login(chooseAccount: chooseAccount ?? _chooseAccount);
+      _chooseAccount = false;
       _start();
+    } on LoginCancelledException {
+      // Replaced by a newer login attempt (or logged out); nothing to do.
     } catch (e) {
       log('login failed: $e');
       _setPhase(_Phase.needsLogin);
     }
+  }
+
+  Future<void> _loadProfile() async {
+    try {
+      final p = await _spotify.profile();
+      if (mounted && _phase == _Phase.running) setState(() => _profile = p);
+    } catch (e) {
+      log('profile failed: $e');
+    }
+  }
+
+  /// Stops polling and forgets the account and everything loaded for it.
+  /// Lyrics-version choices are keyed by track, so they are kept.
+  Future<void> _logout({bool switchAccount = false}) async {
+    _pollTimer?.cancel();
+    _tickTimer?.cancel();
+    _pollTimer = _tickTimer = null;
+    await _spotify.logout();
+    if (!mounted) return;
+    setState(() {
+      _phase = _Phase.needsLogin;
+      _now = null;
+      _trackId = null;
+      _options = const [];
+      _selected = 0;
+      _lines = const [];
+      _index = -1;
+      _upNext = _recent = const [];
+      _liked = null;
+      _profile = null;
+      _controlError = null;
+      _chooseAccount = true;
+    });
+    if (switchAccount) await _login(chooseAccount: true);
+  }
+
+  void _openSettings() {
+    if (!_settingsOpen) setState(() => _settingsOpen = true);
+  }
+
+  void _closeSettings() {
+    if (_settingsOpen) setState(() => _settingsOpen = false);
   }
 
   Future<void> _poll() async {
@@ -157,7 +254,8 @@ class _LyricsScreenState extends State<LyricsScreen>
     _polling = true;
     try {
       final now = await _spotify.nowPlaying();
-      if (!mounted) return;
+      // Logged out while the request was in flight: drop the result.
+      if (!mounted || _phase != _Phase.running) return;
       _now = now;
       if (now?.id != _trackId) {
         _trackId = now?.id;
@@ -175,10 +273,8 @@ class _LyricsScreenState extends State<LyricsScreen>
       }
     } on SpotifyAuthException catch (e) {
       log('auth error: $e');
-      _pollTimer?.cancel();
-      _tickTimer?.cancel();
-      await _spotify.logout();
-      _setPhase(_Phase.needsLogin);
+      await _logout();
+      _chooseAccount = false; // expired, not a deliberate log out
     } catch (e) {
       // Network hiccup: keep the last known state and try again next poll.
       log('poll failed: $e');
@@ -196,6 +292,7 @@ class _LyricsScreenState extends State<LyricsScreen>
       artist: track.artist,
       album: track.album,
       durationMs: track.durationMs,
+      preferNativeScript: _s.preferNativeScript,
     );
     if (!mounted || _trackId != track.id) return;
 
@@ -215,7 +312,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (i >= _options.length) return;
     setState(() {
       _selected = i;
-      _lines = _options[i].lines;
+      _lines = _options[i].linesFor(_s.wordTiming);
       _index = -1;
     });
     _tick();
@@ -249,12 +346,21 @@ class _LyricsScreenState extends State<LyricsScreen>
     Timer(const Duration(milliseconds: 350), _poll);
   }
 
-  void _playPause() => _control(
+  /// Playback commands need Premium; on a known Free account say so instead
+  /// of sending a request Spotify will refuse.
+  bool get _canControl => _profile?.canControlPlayback ?? true;
+
+  Future<void> _playback(Future<void> Function() action) => _canControl
+      ? _control(action)
+      : _control(() async => throw SpotifyControlException(
+          'Playback control needs Spotify Premium.'));
+
+  void _playPause() => _playback(
       () => (_now?.isPlaying ?? false) ? _spotify.pause() : _spotify.play());
-  void _next() => _control(_spotify.next);
-  void _previous() => _control(_spotify.previous);
-  void _seek(int ms) => _control(() => _spotify.seek(ms));
-  void _setVolume(int percent) => _control(() => _spotify.setVolume(percent));
+  void _next() => _playback(_spotify.next);
+  void _previous() => _playback(_spotify.previous);
+  void _seek(int ms) => _playback(() => _spotify.seek(ms));
+  void _setVolume(int percent) => _playback(() => _spotify.setVolume(percent));
 
   Future<void> _loadLiked(String? trackId) async {
     setState(() => _liked = null);
@@ -304,7 +410,9 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
   }
 
-  int _positionMs() => (_now?.positionMs ?? 0) + _leadMs;
+  /// Highlight slightly early (Settings offset) so lines feel in time with
+  /// the vocals.
+  int _positionMs() => (_now?.positionMs ?? 0) + _s.offsetMs;
 
   void _tick() {
     if (_now == null || _lines.isEmpty) return;
@@ -316,11 +424,28 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (idx != _index) setState(() => _index = idx);
   }
 
-  bool _fullScreen = _isDesktop; // the window starts full screen
+  late bool _fullScreen = _isDesktop && _s.startFullScreen;
 
   bool _onKey(KeyEvent e) {
     if (e is! KeyDownEvent) return false;
     final key = e.logicalKey;
+    final kb = HardwareKeyboard.instance;
+    // Ctrl+, (Cmd+, on macOS) always toggles settings, even with shortcuts
+    // off, so they can be turned back on.
+    if (key == LogicalKeyboardKey.comma &&
+        (kb.isControlPressed || kb.isMetaPressed)) {
+      _settingsOpen ? _closeSettings() : _openSettings();
+      return true;
+    }
+    if (_settingsOpen) {
+      if (key == LogicalKeyboardKey.escape) {
+        _closeSettings();
+        return true;
+      }
+      // Typing in a settings field (font names) must not play/pause.
+      return false;
+    }
+    if (!_s.keyboardShortcuts) return false;
     if (key == LogicalKeyboardKey.f11) {
       log('key: F11 -> toggle full screen');
       _toggleFullScreen();
@@ -348,7 +473,13 @@ class _LyricsScreenState extends State<LyricsScreen>
   Offset? _lastDownAt;
 
   void _onPointerDown(PointerDownEvent e) {
-    if (e.buttons != kPrimaryMouseButton) return;
+    // Right-click anywhere on the lyrics opens settings (the way back in
+    // when the left panel is turned off).
+    if (e.buttons == kSecondaryMouseButton) {
+      _openSettings();
+      return;
+    }
+    if (e.buttons != kPrimaryMouseButton || !_s.doubleClickFullScreen) return;
     final now = DateTime.now();
     final isDouble = _lastDown != null &&
         now.difference(_lastDown!) < _doubleClickTime &&
@@ -381,6 +512,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
     _lastSwipe = now;
     if (_swipeFired || dx.abs() <= dy.abs()) return; // mostly vertical: scroll
+    if (!_s.swipeOpensPanels || _settingsOpen) return;
     _swipeDx += dx;
     if (_swipeDx.abs() < _swipeDistance) return;
     _swipeFired = true;
@@ -428,6 +560,24 @@ class _LyricsScreenState extends State<LyricsScreen>
   @override
   void onWindowLeaveFullScreen() {
     if (mounted) setState(() => _fullScreen = false);
+  }
+
+  /// Windowed size to restore when leaving full screen (remembered across
+  /// launches when the setting is on).
+  Size? _rememberedSize;
+  Timer? _saveSize;
+
+  @override
+  void onWindowResized() {
+    if (_fullScreen || _switching || !_s.rememberWindowSize) return;
+    _saveSize?.cancel();
+    _saveSize = Timer(const Duration(milliseconds: 500), () async {
+      if (_fullScreen || _switching) return;
+      final size = await windowManager.getSize();
+      _rememberedSize = size;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_windowSizeKey, '${size.width},${size.height}');
+    });
   }
 
   // Windows has no animated full-screen transition, and resizing the real
@@ -505,12 +655,17 @@ class _LyricsScreenState extends State<LyricsScreen>
     return Offset.zero & (display.size / display.devicePixelRatio);
   }
 
-  Rect get _windowedRect =>
-      Rect.fromCenter(
-        center: _screenRect.center,
-        width: _windowedSize.width,
-        height: _windowedSize.height,
-      );
+  Rect get _windowedRect {
+    final size = _s.rememberWindowSize
+        ? (_rememberedSize ?? _windowedSize)
+        : _windowedSize;
+    final screen = _screenRect;
+    return Rect.fromCenter(
+      center: screen.center,
+      width: size.width.clamp(480.0, screen.width),
+      height: size.height.clamp(360.0, screen.height),
+    );
+  }
 
   Future<void> _switchMode(Future<void> Function() change) async {
     setState(() => _switching = true);
@@ -539,7 +694,7 @@ class _LyricsScreenState extends State<LyricsScreen>
   }
 
   Future<void> _playFromList(Future<void> Function() action) async {
-    await _control(action);
+    await _playback(action);
     // Spotify updates the queue / history shortly after the change.
     Timer(const Duration(milliseconds: 900), _loadQueue);
   }
@@ -549,6 +704,8 @@ class _LyricsScreenState extends State<LyricsScreen>
     _pollTimer?.cancel();
     _tickTimer?.cancel();
     _errorTimer?.cancel();
+    _saveSize?.cancel();
+    widget.settings.removeListener(_onSettings);
     HardwareKeyboard.instance.removeHandler(_onKey);
     if (_isDesktop) windowManager.removeListener(this);
     _zoom.dispose();
@@ -558,6 +715,7 @@ class _LyricsScreenState extends State<LyricsScreen>
   @override
   Widget build(BuildContext context) {
     // Keys are handled globally in [_onKey]; no focus-bound shortcuts here.
+    final s = AppSettings.of(context);
     return Scaffold(
       backgroundColor: Colors.black,
       // Swipes are watched over the whole window, panels included, so an open
@@ -592,10 +750,12 @@ class _LyricsScreenState extends State<LyricsScreen>
                 durationMs: _now!.durationMs,
                 playing: _now!.isPlaying,
               ),
-            if (_phase == _Phase.running) ...[
+            if (_phase == _Phase.running && s.leftPanel)
               EdgePanel(
                 key: _leftPanel,
                 left: true,
+                hoverOpens: s.hoverOpensPanels,
+                autoHide: s.autoHide,
                 child: NowPlayingPanel(
                   now: _now,
                   position: () => _now?.positionMs ?? 0,
@@ -609,11 +769,16 @@ class _LyricsScreenState extends State<LyricsScreen>
                   liked: _liked,
                   onToggleLike: _toggleLike,
                   error: _controlError,
+                  canControl: _canControl,
+                  onOpenSettings: _openSettings,
                 ),
               ),
+            if (_phase == _Phase.running && s.rightPanel)
               EdgePanel(
                 key: _rightPanel,
                 left: false,
+                hoverOpens: s.hoverOpensPanels,
+                autoHide: s.autoHide,
                 onOpen: _loadQueue,
                 verticalPadding: 0, // lists run the full height
                 child: RightPanel(
@@ -627,7 +792,38 @@ class _LyricsScreenState extends State<LyricsScreen>
                   onPlayRecent: _playRecent,
                 ),
               ),
-            ],
+            // Settings overlay, above everything (fades in and out).
+            IgnorePointer(
+              ignoring: !_settingsOpen,
+              child: AnimatedOpacity(
+                opacity: _settingsOpen ? 1 : 0,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOut,
+                child: _settingsOpen
+                    ? SettingsScreen(
+                        controller: widget.settings,
+                        isDesktop: _isDesktop,
+                        onClose: _closeSettings,
+                        account: AccountInfo(
+                          loggedIn: _phase == _Phase.running,
+                          profile: _profile,
+                          onLogin: () {
+                            _closeSettings();
+                            _login();
+                          },
+                          onLogout: () {
+                            _closeSettings();
+                            _logout();
+                          },
+                          onSwitchAccount: () {
+                            _closeSettings();
+                            _logout(switchAccount: true);
+                          },
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ),
           ],
         ),
       ),
@@ -644,10 +840,22 @@ class _LyricsScreenState extends State<LyricsScreen>
         return const SizedBox.shrink();
       case _Phase.needsLogin:
         return Center(
-          child: TextButton(
-            onPressed: _login,
-            child: const Text('Connect Spotify',
-                style: TextStyle(color: Colors.white54, fontSize: 18)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SoftTextButton(
+                label: 'Connect Spotify',
+                icon: Icons.login_rounded,
+                color: Colors.white70,
+                onTap: _login,
+              ),
+              const SizedBox(height: 10),
+              SoftIconButton(
+                tooltip: 'Settings (Ctrl+,)',
+                onTap: _openSettings,
+                icon: const Icon(Icons.settings_rounded),
+              ),
+            ],
           ),
         );
       case _Phase.running:
@@ -657,7 +865,8 @@ class _LyricsScreenState extends State<LyricsScreen>
           lines: _lines,
           index: _index,
           position: _positionMs,
-          onLineTap: _seek,
+          // Clicking a line seeks, which needs Premium.
+          onLineTap: _canControl ? _seek : null,
         );
     }
   }

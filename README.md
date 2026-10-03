@@ -80,7 +80,9 @@ flutter build windows --release --no-tree-shake-icons --dart-define=SPOTIFY_CLIE
 
 First launch shows **Connect Spotify** → browser login → back to the app.
 The refresh token is stored (shared_preferences); you'll be asked to log in
-again only when the requested scopes change.
+again only when the requested scopes change, or after you log out
+(Settings → Account). Logging out or switching account opens Spotify's
+account chooser (`show_dialog=true`) instead of reusing the browser session.
 
 ### Terminal version
 
@@ -106,6 +108,8 @@ Reads track + position from Windows media controls (SMTC), no Spotify login.
 | Time left ↔ total | Click the times under the progress bar |
 | Play from lists | Click a song in Up next (skips forward to it) or Recent |
 | Pick another lyrics version | Right panel → Lyrics (choice is remembered per track) |
+| Settings | Gear button in the left panel · Ctrl+, · right-click the lyrics · Esc closes |
+| Account (profile, log out, switch account) | Settings → Account |
 
 ---
 
@@ -115,13 +119,16 @@ All logic lives in `lyrics_app/lib/`:
 
 | File | Responsibility |
 |---|---|
-| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also `log()` → `%TEMP%\lyrics_app.log`. |
-| `spotify.dart` | `SpotifyClient`: PKCE login via loopback HTTP server, token refresh, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. `NowPlaying` extrapolates position with a `Stopwatch` between polls. |
+| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also log out / switch account, the settings overlay, and settings that need more than a rebuild (wakelock, re-timing lyrics, remembered window size). Also `log()` → `%TEMP%\lyrics_app.log`. |
+| `spotify.dart` | `SpotifyClient`: PKCE login via loopback HTTP server, token refresh, profile (`/me` → `SpotifyProfile`, Premium check), cancellable login, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. `NowPlaying` extrapolates position with a `Stopwatch` between polls. |
 | `lyrics.dart` | lrclib fetch (`/api/get` + 2 searches in parallel), ranking (`rankLyrics`: duration ±3 s → native script → closest duration, de-duplicated), LRC parsing (incl. enhanced `<mm:ss>` word stamps), **word-timing estimation**, script detection, HTML-entity decoding. Pure Dart, unit-tested. |
 | `lyrics_view.dart` | The lyrics UI: centred auto-scroll (`Scrollable.ensureVisible`), distance blur/dim, per-frame active line (`Ticker`), per-word sweep (`ShaderMask`) + glow, instrumental dots, user-scroll "browsing" mode and click-to-seek. |
 | `panels.dart` | `EdgePanel` (hover/swipe side panel), `NowPlayingPanel` (left), `RightPanel` with tabs, soft-glow buttons (`_SoftIconButton`), soft hover rows (`_SoftHoverTile`), volume control. |
 | `album_background.dart` | "Living" background: blurred, rotating copies of the cover + saturation/lift colour matrix + film-grain dithering. |
 | `progress_line.dart` | 1-physical-pixel progress hairline with a twinkling tip (`CustomPainter`, no rebuilds). |
+| `settings.dart` | `Settings` (immutable, every preference + defaults, tolerant JSON), `SettingsController` (live updates, debounced save to shared_preferences), `AppSettings` (InheritedNotifier; widgets read `AppSettings.of(context)`). |
+| `settings_screen.dart` | Settings overlay: Lyrics, Fonts, Background, Panels, Window, Account sections. |
+| `soft_widgets.dart` | Shared "no hard edges" controls (`SoftIconButton`, `SoftHoverTile`, `SoftTabs`, `SoftSwitch`, `SoftTextButton`, slider theme); follow the glow / solid button setting. |
 
 ### Data flow
 
@@ -142,13 +149,15 @@ pace before long instrumental breaks). That span is split across words by
 weight `0.6 + syllables` (+1.0 for the last word), with silent gaps after
 `, ; : –` (1.2) and `. ! ? …` (2.0). Syllables = vowel groups for Latin,
 grapheme clusters otherwise; CJK is split per character. Exact word stamps
-are used when an upload has them. Tunables are constants at the top of the
-"word timing" section in `lyrics.dart`; global offset is `_leadMs` in `main.dart`.
+are used when an upload has them. The pause and last-word weights are
+`WordTiming` (Settings → Lyrics → Word timing); the global offset is
+Settings → Lyrics → Timing offset (default +100 ms).
 
 ### Spotify scopes
 
 `user-read-currently-playing user-read-playback-state user-modify-playback-state
-user-read-recently-played user-library-read user-library-modify`
+user-read-recently-played user-library-read user-library-modify
+user-read-email user-read-private` (the last two for the account section)
 Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
 
 ---
@@ -190,10 +199,10 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
 
 ## Roadmap
 
-Planned work is tracked in [TODO.md](TODO.md): Spotify account info /
-log out / re-login, a settings screen to customize lyrics style, fonts,
-background, panels and buttons, an app icon, and public distributable builds
-for Windows, Android, iOS and macOS.
+Planned work is tracked in [TODO.md](TODO.md). Done: Spotify account info /
+log out / re-login and the settings screen. Next: an app icon and identity
+(name: Lyricflow), and public distributable builds for Windows, Android, iOS
+and macOS.
 
 ---
 
@@ -202,7 +211,7 @@ for Windows, Android, iOS and macOS.
 ```powershell
 cd lyrics_app
 flutter analyze
-flutter test          # parser, ranking, word timing, view sweep, click-to-seek
+flutter test          # parser, ranking, word timing, highlight styles, settings, settings screen
 ```
 
 Release builds log to `%TEMP%\lyrics_app.log`: Flutter layout errors (which

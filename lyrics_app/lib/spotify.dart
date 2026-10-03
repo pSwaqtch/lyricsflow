@@ -13,7 +13,8 @@ const _port = 8888;
 const redirectUri = 'http://127.0.0.1:$_port/callback';
 const _scopes = 'user-read-currently-playing user-read-playback-state '
     'user-modify-playback-state user-read-recently-played '
-    'user-library-read user-library-modify';
+    'user-library-read user-library-modify '
+    'user-read-email user-read-private';
 const _refreshKey = 'spotify_refresh_token';
 const _scopesKey = 'spotify_scopes';
 
@@ -22,6 +23,12 @@ class SpotifyAuthException implements Exception {
   final String message;
   @override
   String toString() => 'SpotifyAuthException: $message';
+}
+
+/// A login replaced by a newer one (or by logging out) before it finished.
+class LoginCancelledException implements Exception {
+  @override
+  String toString() => 'login cancelled';
 }
 
 /// A playback command (play/pause/skip/seek) that Spotify refused.
@@ -60,6 +67,45 @@ class NowPlaying {
   /// Playback position now, extrapolated from the last poll.
   int get positionMs =>
       isPlaying ? progressMs + _clock.elapsedMilliseconds : progressMs;
+}
+
+/// The signed-in user (`GET /v1/me`). Every field is optional: Development
+/// Mode apps may get fewer fields since Spotify's Feb 2026 Web API changes,
+/// and the UI hides whatever is missing.
+class SpotifyProfile {
+  SpotifyProfile.fromJson(Map<String, dynamic> j)
+      : id = j['id'] as String?,
+        displayName = j['display_name'] as String?,
+        email = j['email'] as String?,
+        country = j['country'] as String?,
+        product = j['product'] as String?,
+        followers = (j['followers'] as Map?)?['total'] as int?,
+        profileUrl = (j['external_urls'] as Map?)?['spotify'] as String?,
+        imageUrl = _largestImage(j['images']);
+
+  final String? id, displayName, email, country, profileUrl, imageUrl;
+
+  /// "premium", "free" or "open"; null if Spotify didn't say.
+  final String? product;
+  final int? followers;
+
+  String get name => displayName ?? id ?? 'Spotify user';
+
+  /// Playback control (play/pause/seek/volume/skip) needs Premium. Unknown
+  /// plan counts as allowed: Spotify itself reports the error then.
+  bool get canControlPlayback => product == null || product == 'premium';
+
+  String? get planLabel => switch (product) {
+        'premium' => 'Premium',
+        null => null,
+        _ => 'Free',
+      };
+
+  static String? _largestImage(Object? images) {
+    if (images is! List || images.isEmpty) return null;
+    final first = images.first;
+    return first is Map ? first['url'] as String? : null;
+  }
 }
 
 /// A track as listed in the queue or play history.
@@ -105,19 +151,38 @@ class SpotifyClient {
   }
 
   Future<void> logout() async {
+    await _cancelLogin();
     _access = _refresh = null;
+    _expiry = DateTime(0);
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_refreshKey);
     await prefs.remove(_scopesKey);
   }
 
-  Future<void> login() async {
+  /// Loopback server of a login still waiting for the browser.
+  HttpServer? _loginServer;
+
+  /// Abandons a pending login (frees the port; its [login] call throws).
+  Future<void> _cancelLogin() async {
+    final s = _loginServer;
+    _loginServer = null;
+    await s?.close(force: true);
+  }
+
+  /// Runs the PKCE login in the browser. [chooseAccount] makes Spotify ask
+  /// which account to use instead of silently reusing the browser session
+  /// (for "switch account" / after logging out). Starting a new login
+  /// cancels one that is still waiting.
+  Future<void> login({bool chooseAccount = false}) async {
+    await _cancelLogin();
     final verifier = _randomString(64);
-    final challenge = base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes)
-        .replaceAll('=', '');
+    final challenge =
+        base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes)
+            .replaceAll('=', '');
     final state = _randomString(16);
 
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, _port);
+    _loginServer = server;
     try {
       await launchUrl(
         Uri.https('accounts.spotify.com', '/authorize', {
@@ -128,6 +193,7 @@ class SpotifyClient {
           'code_challenge': challenge,
           'state': state,
           'scope': _scopes,
+          if (chooseAccount) 'show_dialog': 'true',
         }),
         mode: LaunchMode.externalApplication,
       );
@@ -159,9 +225,18 @@ class SpotifyClient {
         await prefs.setString(_scopesKey, _scopes);
         return;
       }
+      // The server was closed before the browser came back.
+      throw LoginCancelledException();
     } finally {
+      if (identical(_loginServer, server)) _loginServer = null;
       await server.close(force: true);
     }
+  }
+
+  /// The signed-in user's profile.
+  Future<SpotifyProfile?> profile() async {
+    final j = await _getJson('/v1/me');
+    return j == null ? null : SpotifyProfile.fromJson(j);
   }
 
   Future<void> _tokenRequest(Map<String, String> body) async {
@@ -174,8 +249,8 @@ class SpotifyClient {
     }
     final j = jsonDecode(res.body) as Map<String, dynamic>;
     _access = j['access_token'] as String;
-    _expiry = DateTime.now()
-        .add(Duration(seconds: (j['expires_in'] as int) - 60));
+    _expiry =
+        DateTime.now().add(Duration(seconds: (j['expires_in'] as int) - 60));
     final refresh = j['refresh_token'] as String?;
     if (refresh != null) {
       _refresh = refresh;
@@ -291,8 +366,8 @@ class SpotifyClient {
 
   /// Recently played tracks, most recent first.
   Future<List<TrackSummary>> recentlyPlayed({int limit = 15}) async {
-    final j = await _getJson(
-        '/v1/me/player/recently-played', {'limit': '$limit'});
+    final j =
+        await _getJson('/v1/me/player/recently-played', {'limit': '$limit'});
     return [
       for (final it in (j?['items'] as List? ?? const []))
         if (it is Map<String, dynamic> && it['track'] is Map<String, dynamic>)
@@ -359,7 +434,8 @@ class SpotifyClient {
       403 => 'Spotify refused that (${reason ?? 'forbidden'}).',
       404 => 'No active Spotify device. Start playing in Spotify first.',
       401 => 'Spotify login expired. Reconnect.',
-      _ => 'Spotify error ${res.statusCode}${reason == null ? '' : ': $reason'}',
+      _ =>
+        'Spotify error ${res.statusCode}${reason == null ? '' : ': $reason'}',
     });
   }
 }

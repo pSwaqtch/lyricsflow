@@ -6,6 +6,8 @@ import 'dart:ui' show ImageFilter, TileMode;
 
 import 'package:flutter/material.dart';
 
+import 'settings.dart';
+
 /// Apple Music–style living background: a few copies of the album art,
 /// heavily blurred and slowly drifting/rotating, so the cover's colours flow.
 class AlbumBackground extends StatefulWidget {
@@ -19,10 +21,27 @@ class AlbumBackground extends StatefulWidget {
 
 class _AlbumBackgroundState extends State<AlbumBackground>
     with SingleTickerProviderStateMixin {
-  late final _spin = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 60),
-  )..repeat();
+  static const _period = Duration(seconds: 60); // one turn at speed 1
+  late final _spin = AnimationController(vsync: this, duration: _period);
+  double? _speed;
+
+  /// Runs the drift at the Settings speed (0 or a still mode = frozen).
+  void _applySpeed(double speed) {
+    if (speed == _speed) return;
+    _speed = speed;
+    if (speed <= 0) {
+      _spin.stop();
+    } else {
+      _spin.repeat(period: _period * (1 / speed));
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final s = AppSettings.of(context);
+    _applySpeed(s.background == BackgroundMode.living ? s.motionSpeed : 0);
+  }
 
   @override
   void dispose() {
@@ -32,23 +51,59 @@ class _AlbumBackgroundState extends State<AlbumBackground>
 
   @override
   Widget build(BuildContext context) {
+    final s = AppSettings.of(context);
+    final living = s.background == BackgroundMode.living;
     final url = widget.artUrl;
+    final Widget child = switch (s.background) {
+      BackgroundMode.black => const ColoredBox(
+          key: ValueKey('black'),
+          color: Colors.black,
+          child: SizedBox.expand()),
+      BackgroundMode.solid => ColoredBox(
+          key: ValueKey(s.backgroundColor),
+          color: Color(s.backgroundColor),
+          child: const SizedBox.expand()),
+      _ when url == null => const ColoredBox(
+          key: ValueKey('black'),
+          color: Colors.black,
+          child: SizedBox.expand()),
+      _ => _Blobs(
+          key: ValueKey((url, living)),
+          url: url,
+          spin: _spin,
+          still: !living,
+          tint: s.tint,
+          saturation: s.colourBoost,
+          grain: s.grain,
+        ),
+    };
     return RepaintBoundary(
       child: AnimatedSwitcher(
         duration: const Duration(milliseconds: 1500),
-        child: url == null
-            ? const ColoredBox(color: Colors.black, child: SizedBox.expand())
-            : _Blobs(key: ValueKey(url), url: url, spin: _spin),
+        child: child,
       ),
     );
   }
 }
 
 class _Blobs extends StatelessWidget {
-  const _Blobs({super.key, required this.url, required this.spin});
+  const _Blobs({
+    super.key,
+    required this.url,
+    required this.spin,
+    this.still = false,
+    this.tint = 0.15,
+    this.saturation = 1.35,
+    this.grain = true,
+  });
 
   final String url;
   final Animation<double> spin;
+
+  /// Static blurred cover: one unmoving copy, no orbiting layers.
+  final bool still;
+  final double tint, saturation;
+  final bool grain;
 
   // (orbit radius, size factor, speed & direction, phase)
   static const _layers = [
@@ -84,7 +139,7 @@ class _Blobs extends StatelessWidget {
       children: [
         const ColoredBox(color: Colors.black),
         ColorFiltered(
-          colorFilter: _vivid,
+          colorFilter: _vivid(saturation),
           child: ImageFiltered(
             imageFilter: ImageFilter.blur(
                 sigmaX: blur, sigmaY: blur, tileMode: TileMode.clamp),
@@ -105,21 +160,22 @@ class _Blobs extends StatelessWidget {
                         child: art(diag * (1.15 + 0.08 * sin(t))),
                       ),
                     ),
-                    for (final (orbit, scale, speed, phase) in _layers)
-                      Align(
-                        alignment: Alignment(
-                          cos(t * speed + phase) * orbit,
-                          sin(t * speed * 0.7 + phase) * orbit,
-                        ),
-                        child: OverflowBox(
-                          maxWidth: double.infinity,
-                          maxHeight: double.infinity,
-                          child: Transform.rotate(
-                            angle: t * speed + phase,
-                            child: art(diag * scale * 0.75),
+                    if (!still)
+                      for (final (orbit, scale, speed, phase) in _layers)
+                        Align(
+                          alignment: Alignment(
+                            cos(t * speed + phase) * orbit,
+                            sin(t * speed * 0.7 + phase) * orbit,
+                          ),
+                          child: OverflowBox(
+                            maxWidth: double.infinity,
+                            maxHeight: double.infinity,
+                            child: Transform.rotate(
+                              angle: t * speed + phase,
+                              child: art(diag * scale * 0.75),
+                            ),
                           ),
                         ),
-                      ),
                   ],
                 );
               },
@@ -127,11 +183,11 @@ class _Blobs extends StatelessWidget {
           ),
         ),
         // Light tint so white lyrics stay readable on bright covers.
-        const ColoredBox(color: Color(0x26000000)),
+        ColoredBox(color: Colors.black.withValues(alpha: tint.clamp(0.0, 1.0))),
         // Fine grain on top: smooth dark gradients only have a few 8-bit
         // levels to step through and show up as stripes/rings (banding);
         // a faint noise breaks those steps up so the blur reads as smooth.
-        const _Grain(),
+        if (grain) const _Grain(),
       ],
     );
   }
@@ -139,18 +195,17 @@ class _Blobs extends StatelessWidget {
   /// Boosts saturation and lifts the darkest tones, so dark parts of a cover
   /// read as deep colour instead of black patches. No contrast squeeze: that
   /// leaves fewer brightness levels and makes banding worse.
-  static final _vivid = () {
-    const s = 1.35; // saturation
+  static ColorFilter _vivid(double s) {
     const lift = 18.0; // black lift (0-255)
     const lr = 0.2126, lg = 0.7152, lb = 0.0722;
-    const r = (1 - s) * lr, g = (1 - s) * lg, b = (1 - s) * lb;
-    return const ColorFilter.matrix([
+    final r = (1 - s) * lr, g = (1 - s) * lg, b = (1 - s) * lb;
+    return ColorFilter.matrix([
       r + s, g, b, 0, lift, //
       r, g + s, b, 0, lift, //
       r, g, b + s, 0, lift, //
       0, 0, 0, 1, 0, //
     ]);
-  }();
+  }
 }
 
 /// A faint tiled noise texture (generated once) used to dither the

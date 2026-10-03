@@ -8,10 +8,42 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'lyrics.dart';
+import 'settings.dart';
 
 const _scrollDuration = Duration(milliseconds: 650);
 const _fadeDuration = Duration(milliseconds: 500);
-const _dim = 0.32; // brightness of unsung / inactive words
+
+/// Everything about how lyrics are drawn that comes from [Settings],
+/// resolved once per build of the view and handed down to each line.
+class _Look {
+  _Look(this.s, this.base)
+      : unsung = s.dimLevel.clamp(0.0, 1.0),
+        inactive = s.dimInactive ? s.dimLevel.clamp(0.0, 1.0) : 1.0;
+
+  final Settings s;
+  final TextStyle base;
+
+  /// Brightness of words not yet sung in the active line.
+  final double unsung;
+
+  /// Brightness of every other line.
+  final double inactive;
+
+  double get fontSize => base.fontSize!;
+  bool get left => s.alignment == LyricsAlignment.left;
+
+  static final _scripts = Expando<String>();
+
+  /// [base] in the font chosen for the line's script, if any.
+  TextStyle styleFor(LyricLine line) {
+    if (s.fonts.isEmpty) return base;
+    final script = _scripts[line] ??= scriptName(line.text);
+    return base.copyWith(
+      fontFamily: s.fontFor(script),
+      fontFamilyFallback: s.fontFallback,
+    );
+  }
+}
 
 /// Apple Music–style lyrics: the active line is centred and sung word by word
 /// (left-to-right sweep, slight lift, glow that swells and fades on each word);
@@ -40,10 +72,6 @@ class LyricsView extends StatefulWidget {
   State<LyricsView> createState() => _LyricsViewState();
 }
 
-/// How long after the last scroll before the view follows the song again.
-/// Also how long a swipe-opened side panel stays before hiding.
-const resumeFollowAfter = Duration(milliseconds: 3500);
-
 class _LyricsViewState extends State<LyricsView> {
   final _scroll = ScrollController();
   List<GlobalKey> _keys = [];
@@ -53,10 +81,13 @@ class _LyricsViewState extends State<LyricsView> {
   bool _browsing = false;
   Timer? _resume;
 
+  Duration _autoHide = const Settings().autoHide;
+
   void _browse() {
     _resume?.cancel();
     if (!_browsing) setState(() => _browsing = true);
-    _resume = Timer(resumeFollowAfter, _follow);
+    // Same idle time a swipe-opened side panel waits before hiding.
+    _resume = Timer(_autoHide, _follow);
   }
 
   void _follow() {
@@ -79,6 +110,13 @@ class _LyricsViewState extends State<LyricsView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Settings (text size, alignment…) can move lines: re-centre.
+    if (!_browsing) _centerActive(animate: true);
+  }
+
+  @override
   void didUpdateWidget(LyricsView old) {
     super.didUpdateWidget(old);
     if (!identical(old.lines, widget.lines)) {
@@ -91,7 +129,7 @@ class _LyricsViewState extends State<LyricsView> {
 
   void _centerActive({required bool animate}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_keys.isEmpty) return;
+      if (_keys.isEmpty || !mounted) return;
       final ctx = _keys[max(widget.index, 0)].currentContext;
       if (ctx == null) return;
       Scrollable.ensureVisible(
@@ -112,15 +150,20 @@ class _LyricsViewState extends State<LyricsView> {
 
   @override
   Widget build(BuildContext context) {
+    final s = AppSettings.of(context);
+    _autoHide = s.autoHide;
     final size = MediaQuery.sizeOf(context);
-    final fontSize = (size.width * 0.045).clamp(26.0, 64.0);
+    final fontSize = (size.width * 0.045).clamp(26.0, 64.0) * s.textScale;
     final hPad = (size.width * 0.08).clamp(24.0, 160.0);
-    final style = TextStyle(
-      fontSize: fontSize,
-      fontWeight: FontWeight.w800,
-      height: 1.2,
-      letterSpacing: -0.5,
-      color: Colors.white,
+    final look = _Look(
+      s,
+      TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.values[(s.fontWeight ~/ 100 - 1).clamp(0, 8)],
+        height: 1.2,
+        letterSpacing: -0.5,
+        color: Colors.white,
+      ),
     );
 
     // Mouse wheel and touch drags count as browsing; our own animated
@@ -142,6 +185,9 @@ class _LyricsViewState extends State<LyricsView> {
             padding: EdgeInsets.symmetric(
                 vertical: size.height / 2, horizontal: hPad),
             child: Column(
+              crossAxisAlignment: look.left
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.center,
               children: [
                 for (var i = 0; i < widget.lines.length; i++)
                   // Isolate each line so the active line's per-frame repaint
@@ -152,10 +198,11 @@ class _LyricsViewState extends State<LyricsView> {
                       line: widget.lines[i],
                       distance:
                           widget.index < 0 ? i + 1 : (i - widget.index).abs(),
-                      style: style,
+                      look: look,
                       position: widget.position,
                       browsing: _browsing,
-                      onTap: widget.onLineTap == null ? null : () => _tapLine(i),
+                      onTap:
+                          widget.onLineTap == null ? null : () => _tapLine(i),
                     ),
                   ),
               ],
@@ -167,11 +214,11 @@ class _LyricsViewState extends State<LyricsView> {
   }
 }
 
-class _Line extends StatefulWidget {
+class _Line extends StatelessWidget {
   const _Line({
     required this.line,
     required this.distance,
-    required this.style,
+    required this.look,
     required this.position,
     required this.browsing,
     this.onTap,
@@ -179,42 +226,43 @@ class _Line extends StatefulWidget {
 
   final LyricLine line;
   final int distance;
-  final TextStyle style;
+  final _Look look;
   final int Function() position;
   final bool browsing;
   final VoidCallback? onTap;
 
   @override
-  State<_Line> createState() => _LineState();
-}
-
-class _LineState extends State<_Line> {
-  @override
   Widget build(BuildContext context) {
-    final line = widget.line;
-    final style = widget.style;
-    final position = widget.position;
-    final active = widget.distance == 0;
+    final s = look.s;
+    final active = distance == 0;
     // Sharp while browsing so every line can be read before clicking.
-    final blur = widget.browsing ? 0.0 : min(widget.distance, 4) * 1.2;
-    final fontSize = style.fontSize!;
+    final blur = browsing || !s.blurInactive ? 0.0 : min(distance, 4) * 1.2;
+    // Compact mode: lines beyond the context range fade out (all show while
+    // browsing).
+    final hidden = !browsing && s.contextLines > 0 && distance > s.contextLines;
 
     return MouseRegion(
-      cursor: widget.onTap == null
-          ? MouseCursor.defer
-          : SystemMouseCursors.click,
+      cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        child: _content(line, style, position, active, blur, fontSize),
+        onTap: onTap,
+        child: AnimatedOpacity(
+          opacity: hidden ? 0 : 1,
+          duration: _fadeDuration,
+          curve: Curves.easeOut,
+          child: _content(active, blur),
+        ),
       ),
     );
   }
 
-  Widget _content(LyricLine line, TextStyle style, int Function() position,
-      bool active, double blur, double fontSize) {
+  Widget _content(bool active, double blur) {
+    final style = look.styleFor(line);
+    // "Line only" lights the whole active line at once, without per-word
+    // timing, so it is drawn like any other line at full brightness.
+    final perWord = look.s.highlight != HighlightStyle.line;
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: fontSize * 0.13),
+      padding: EdgeInsets.symmetric(vertical: look.fontSize * 0.13),
       child: TweenAnimationBuilder<double>(
         tween: Tween(end: blur),
         duration: _fadeDuration,
@@ -227,6 +275,7 @@ class _LineState extends State<_Line> {
               ),
         child: AnimatedScale(
           scale: active ? 1.0 : 0.95,
+          alignment: look.left ? Alignment.centerLeft : Alignment.center,
           duration: _fadeDuration,
           curve: Curves.easeOut,
           // Lines fade back to dim after they are sung (1 -> 0).
@@ -234,12 +283,14 @@ class _LineState extends State<_Line> {
             tween: Tween(end: active ? 1.0 : 0.0),
             duration: _fadeDuration,
             curve: Curves.easeOut,
-            builder: (context, lit, _) => active
-                ? _ActiveLine(line: line, style: style, position: position)
+            builder: (context, lit, _) => active && perWord
+                ? _ActiveLine(
+                    line: line, style: style, look: look, position: position)
                 : _StaticLine(
                     line: line,
                     style: style,
-                    brightness: lerpDouble(_dim, 1, lit)!,
+                    look: look,
+                    brightness: lerpDouble(look.inactive, 1, lit)!,
                   ),
           ),
         ),
@@ -254,33 +305,43 @@ class _LineState extends State<_Line> {
 EdgeInsets _wordPad(TextStyle style) => EdgeInsets.symmetric(
     horizontal: style.fontSize! * 0.08, vertical: style.fontSize! * 0.22);
 
-Widget _wrap(TextStyle style, List<Widget> words) => Wrap(
-      alignment: WrapAlignment.center,
-      runAlignment: WrapAlignment.center,
+Widget _wrap(TextStyle style, _Look look, List<Widget> words) => Wrap(
+      alignment: look.left ? WrapAlignment.start : WrapAlignment.center,
+      runAlignment: look.left ? WrapAlignment.start : WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.end,
       spacing: style.fontSize! * 0.2,
       children: words,
     );
 
+/// Instrumental gap with the dots turned off: keep a little room so the
+/// break still reads as a pause when scrolling.
+Widget _gap(TextStyle style) => SizedBox(height: style.fontSize! * 0.32);
+
 class _StaticLine extends StatelessWidget {
   const _StaticLine({
     required this.line,
     required this.style,
+    required this.look,
     required this.brightness,
   });
 
   final LyricLine line;
   final TextStyle style;
+  final _Look look;
   final double brightness;
 
   @override
   Widget build(BuildContext context) {
-    if (line.words.isEmpty) return _Dots(progress: 0, style: style);
+    if (line.words.isEmpty) {
+      return look.s.instrumentalDots
+          ? _Dots(progress: 0, style: style, dim: look.inactive)
+          : _gap(style);
+    }
     // Opaque text faded as one layer: translucent text colour would double up
     // where glyphs overlap (Devanagari headlines, conjuncts) and show dots.
     return Opacity(
       opacity: brightness,
-      child: _wrap(style, [
+      child: _wrap(style, look, [
         for (final w in line.words)
           Padding(
             padding: _wordPad(style),
@@ -296,11 +357,13 @@ class _ActiveLine extends StatefulWidget {
   const _ActiveLine({
     required this.line,
     required this.style,
+    required this.look,
     required this.position,
   });
 
   final LyricLine line;
   final TextStyle style;
+  final _Look look;
   final int Function() position;
 
   @override
@@ -329,17 +392,20 @@ class _ActiveLineState extends State<_ActiveLine>
   Widget build(BuildContext context) {
     final pos = widget.position();
     final line = widget.line;
+    final look = widget.look;
 
     if (line.words.isEmpty) {
+      if (!look.s.instrumentalDots) return _gap(widget.style);
       final span = max(1, line.endMs - line.ms);
       return _Dots(
           progress: ((pos - line.ms) / span).clamp(0.0, 1.0),
-          style: widget.style);
+          style: widget.style,
+          dim: look.unsung);
     }
 
-    return _wrap(widget.style, [
+    return _wrap(widget.style, look, [
       for (final w in line.words)
-        _Word(word: w, positionMs: pos, style: widget.style),
+        _Word(word: w, positionMs: pos, style: widget.style, look: look),
     ]);
   }
 }
@@ -347,26 +413,34 @@ class _ActiveLineState extends State<_ActiveLine>
 const _glowRiseMs = 150; // glow fades in as the word starts
 const _glowFadeMs = 450; // and lingers this long after the word ends
 const _edge = 0.22; // softness of the sweep front, as a fraction of the word
+const _popMs = 120; // "discrete words": how fast a word lights up
 
-/// One word of the active line. White flows continuously across it, left to
-/// right, over exactly the time the word is sung; the word lifts as it fills
-/// and glows on its sung part, fading after it ends. Long held words glow and
-/// swell more.
+/// One word of the active line. With the *flow* style, white flows
+/// continuously across it, left to right, over exactly the time the word is
+/// sung; with *discrete words* the whole word lights up as it starts. The
+/// word lifts as it fills and glows on its sung part, fading after it ends.
+/// Long held words glow and swell more.
 class _Word extends StatelessWidget {
   const _Word({
     required this.word,
     required this.positionMs,
     required this.style,
+    required this.look,
   });
 
   final LyricWord word;
   final int positionMs;
   final TextStyle style;
+  final _Look look;
 
-  /// 0..1 — how much of the word has been sung.
-  double get progress => ((positionMs - word.startMs) /
-          max(1, word.endMs - word.startMs))
-      .clamp(0.0, 1.0);
+  bool get _discrete => look.s.highlight == HighlightStyle.words;
+
+  /// 0..1 — how much of the word has been sung (how lit, for discrete words).
+  double get progress {
+    final t = positionMs - word.startMs;
+    if (_discrete) return (t / _popMs).clamp(0.0, 1.0);
+    return (t / max(1, word.endMs - word.startMs)).clamp(0.0, 1.0);
+  }
 
   /// Shader that is opaque on the sung part, [rest] alpha after the front.
   static Shader _sweep(Rect rect, double p, double rest) {
@@ -397,6 +471,7 @@ class _Word extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = look.s;
     final fontSize = style.fontSize!;
     final t = positionMs - word.startMs; // ms since this word started
     final dur = max(1, word.endMs - word.startMs);
@@ -406,30 +481,35 @@ class _Word extends StatelessWidget {
     final hold = ((dur - 250) / 900).clamp(0.35, 1.0);
     final rise = (t / _glowRiseMs).clamp(0.0, 1.0);
     final fade = 1 - ((t - dur) / _glowFadeMs).clamp(0.0, 1.0);
-    final glow = rise * fade * hold;
+    final glow = s.glow ? rise * fade * hold * s.glowStrength : 0.0;
 
     // Opaque text masked as one layer, so overlapping glyphs (Devanagari
     // headlines, conjuncts) never double up into bright dots.
-    final fill = ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (rect) => _sweep(rect, p, _dim),
-      child: Padding(
-        padding: _wordPad(style),
-        child: Text(word.text, style: style),
-      ),
+    final text = Padding(
+      padding: _wordPad(style),
+      child: Text(word.text, style: style),
     );
+    final fill = _discrete
+        ? Opacity(opacity: lerpDouble(look.unsung, 1, p)!, child: text)
+        : ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (rect) => _sweep(rect, p, look.unsung),
+            child: text,
+          );
 
     // The word being sung grows a touch, then settles once it's done, so the
     // current word reads as "selected" rather than the line just sweeping.
     final singing = t > 0 && t < dur;
-    final focus = singing ? sin(pi * p) : 0.0;
+    final sung = (t / dur).clamp(0.0, 1.0);
+    final focus = singing ? sin(pi * sung) : 0.0;
+    final lift = s.wordLift ? 1.0 : 0.0;
 
     return Transform.translate(
-      offset: Offset(0, -fontSize * 0.05 * Curves.easeOut.transform(p)),
+      offset: Offset(0, -fontSize * 0.05 * Curves.easeOut.transform(p) * lift),
       child: Transform.scale(
         // Kept small: scaling doesn't reserve layout space, so a bigger bump
         // pushes long words into their neighbours.
-        scale: 1 + 0.012 * focus + 0.01 * glow * hold,
+        scale: 1 + (0.012 * focus + 0.01 * glow.clamp(0.0, 1.0) * hold) * lift,
         child: Stack(
           clipBehavior: Clip.none,
           children: [
@@ -454,7 +534,8 @@ class _Word extends StatelessWidget {
                         color: Colors.transparent,
                         shadows: [
                           Shadow(
-                            color: Colors.white.withValues(alpha: 0.8 * glow),
+                            color: Colors.white.withValues(
+                                alpha: (0.8 * glow).clamp(0.0, 1.0)),
                             blurRadius: fontSize * 0.45 * glow,
                           ),
                         ],
@@ -473,10 +554,11 @@ class _Word extends StatelessWidget {
 
 /// Instrumental break: three dots that fill in turn and breathe.
 class _Dots extends StatelessWidget {
-  const _Dots({required this.progress, required this.style});
+  const _Dots({required this.progress, required this.style, required this.dim});
 
   final double progress;
   final TextStyle style;
+  final double dim; // brightness of an unfilled dot
 
   @override
   Widget build(BuildContext context) {
@@ -495,8 +577,8 @@ class _Dots extends StatelessWidget {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: Colors.white.withValues(
-                  alpha: lerpDouble(
-                      _dim, 1, ((progress * 3) - i).clamp(0.0, 1.0))!,
+                  alpha:
+                      lerpDouble(dim, 1, ((progress * 3) - i).clamp(0.0, 1.0))!,
                 ),
               ),
             ),
