@@ -10,3 +10,6 @@
 /.env
 /.spotify-config
 /.spotify-token.json
+
+# Compiled menubar app (build with swiftc; see README)
+/tray/AudioSyncTray
