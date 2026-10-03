@@ -13,6 +13,8 @@
     <string>127.0.0.1</string>
     <string>--hostID</string>
     <string>mac-local</string>
+    <string>--latency</string>
+    <string>20</string>
   </array>
 
   <key>RunAtLoad</key>
