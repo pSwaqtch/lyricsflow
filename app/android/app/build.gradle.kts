@@ -9,8 +9,7 @@ plugins {
 
 // Release signing: app/android/key.properties (git-ignored) points at the
 // upload keystore. Without it, release builds fall back to the debug key so
-// `flutter run --release` still works locally. CI writes key.properties from
-// repository secrets (see .github/workflows/build.yml).
+// `flutter run --release` still works locally.
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("key.properties")
     if (file.exists()) FileInputStream(file).use { load(it) }

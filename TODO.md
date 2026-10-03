@@ -160,8 +160,8 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 - [x] `INTERNET` permission in `src/main/AndroidManifest.xml` (debug-only now).
 - [x] Release signing (upload keystore, `key.properties`, not committed).
-      *Done: `android/key.properties` (git-ignored) or CI secrets; falls back
-      to the debug key when absent.*
+      *Done: `android/key.properties` (git-ignored); falls back to the debug
+      key when absent.*
 - [ ] `flutter build appbundle` → Google Play Console (internal testing →
       closed → production); target current API level requirements.
 
@@ -188,7 +188,7 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 - [x] Release build includes `--no-tree-shake-icons` (see README gotchas) and
       the client ID via `--dart-define`; ship the whole
       `build\windows\x64\runner\Release` folder (exe + DLLs + `data\`).
-      *Done in CI (installer + zip).*
+      *Done: the installer packages the whole folder (README → Releases).*
 - [x] App metadata: product name, company, version, copyright in
       `windows/runner/Runner.rc`; icon in `windows/runner/resources/app_icon.ico`.
 - [x] Installer: **MSIX** (`msix` package; clean install/uninstall, auto-update
@@ -197,13 +197,11 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
       `windows/installer/lyricsflow.iss` (per-user, no admin). MSIX would
       need a trusted signing certificate to install.*
 - [x] Bundle / check the **VC++ runtime** (MSVC redistributable) on clean
-      machines. *Done: the runtime DLLs ship next to the exe (installer and
-      zip).*
+      machines. *Done: the installer puts the runtime DLLs next to the exe.*
 - [ ] **Code signing** (OV/EV certificate or Azure Trusted Signing) so
       SmartScreen doesn't block the download.
 - [ ] Distribution: GitHub Releases and/or **Microsoft Store** (MSIX), plus
-      `winget` manifest for `winget install`. *GitHub Releases done by CI on
-      tags; Store and winget still open.*
+      `winget` manifest for `winget install`.
 - [ ] Test on a clean Windows 10 + 11 machine: HiDPI scaling, multi-monitor
       full screen, touchpad gestures, loopback login through the firewall
       (port 8888 prompt).
@@ -211,10 +209,10 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 ### Release pipeline
 
 - [x] Versioning scheme (`pubspec.yaml` `version:`), changelog. *Done:
-      semver in `pubspec.yaml`, `CHANGELOG.md`, build number = CI run.*
-- [x] CI (e.g. GitHub Actions / Codemagic): analyze + test on every push,
-      build signed artifacts per platform on tags. Secrets (Spotify client ID,
-      signing keys) only as CI secrets. *Done: `.github/workflows/build.yml`.*
+      semver + build number in `pubspec.yaml`, `CHANGELOG.md`; local release
+      steps in the README.*
+- [ ] ~~CI (e.g. GitHub Actions / Codemagic)~~ — not wanted for now; builds
+      are made locally.
 
 ---
 

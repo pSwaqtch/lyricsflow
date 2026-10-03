@@ -28,7 +28,6 @@ no key). Nothing lyric-related is stored in this repo.
 │   │   └── windows/installer/lyricsflow.iss   Windows installer (Inno Setup)
 │   ├── run.ps1            run helper (Windows) that reads the client ID from ../.env.local
 │   └── run.sh             same for macOS / Linux
-├── .github/workflows/     CI: test every push, build + release on tags
 ├── lyricsflow-terminal.ps1 terminal version (Windows media controls + lrclib)
 ├── CHANGELOG.md           release notes (one section per version)
 ├── .env.local             YOUR secrets — git-ignored, never commit
@@ -253,25 +252,19 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
 
 ---
 
-## Releases & CI
+## Releases
 
-`.github/workflows/build.yml`:
+Builds are made locally (no CI). To release:
 
-- **Every push / pull request:** `flutter analyze` + `flutter test`.
-- **Tag `v<version>` or manual run (Actions → build → Run workflow):** builds
-  the Windows installer + zip, a signed Android APK + App Bundle and a macOS
-  `.app` zip (unsigned). Tags also publish a GitHub Release with the
-  matching `CHANGELOG.md` section as notes.
-
-To release: move the *Unreleased* entries in `CHANGELOG.md` into a version
-section, set `version:` in `app/pubspec.yaml` to the same number, commit, then
-`git tag v<version> && git push origin v<version>`. CI fails if the tag and
-the pubspec version differ. The build number (Android `versionCode`) is the
-CI run number, so it always increases.
-
-Repository secrets: `SPOTIFY_CLIENT_ID`, and for Android signing
-`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD` (without them Android builds use the debug key).
+1. Move the *Unreleased* entries in `CHANGELOG.md` into a version section.
+2. Set `version:` in `app/pubspec.yaml` to `<version>+<build>`, e.g.
+   `1.1.0+2`. Always raise the build number: it is the Android
+   `versionCode`, and Android refuses to update to a lower one.
+3. Run `flutter analyze` and `flutter test`, then build each platform
+   (`--release --no-tree-shake-icons --dart-define=SPOTIFY_CLIENT_ID=<id>`):
+   Windows installer (below), `flutter build apk` / `flutter build appbundle`
+   (signed, see below), and `flutter build macos` on a Mac.
+4. Commit, then tag: `git tag v<version> && git push origin v<version>`.
 
 ### Android signing
 
@@ -304,7 +297,7 @@ installer is code-signed.
 Planned work is tracked in [TODO.md](TODO.md). Done: Spotify account info /
 log out / re-login, the settings screen, the app icon and identity, macOS
 support, mobile login, secure token storage, signed Android builds, the
-Windows installer and CI releases. Open: store submissions, code signing /
+Windows installer and a release process. Open: store submissions, code signing /
 notarization, Spotify extended quota and the lyrics-licensing question.
 
 ---

@@ -4,11 +4,9 @@ All notable changes to Lyricsflow. Versions follow
 [Semantic Versioning](https://semver.org/); the format is based on
 [Keep a Changelog](https://keepachangelog.com/).
 
-How to release: move the *Unreleased* entries into a new version section,
-set `version:` in `app/pubspec.yaml` to the same number, commit, then push a
-tag `v<version>`. CI builds the Windows installer, signed Android APK/AAB
-and macOS app and publishes them as a GitHub Release with this section as
-notes. The build number (Android `versionCode`) is the CI run number.
+How to release: see *Releases* in the README (move the *Unreleased* entries
+into a new version section, set `version:` in `app/pubspec.yaml`, build
+locally, tag `v<version>`).
 
 ## [Unreleased]
 
@@ -34,5 +32,4 @@ First release.
   Keystore, Windows DPAPI, libsecret); older saved logins are migrated.
 - Polling stops while the app is hidden or in the background.
 - Windows installer (per-user, Start menu, uninstall entry, VC++ runtime
-  included), signed Android builds, and CI that tests every push and builds
-  releases from tags.
+  included) and signed Android builds.
