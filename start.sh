@@ -60,7 +60,11 @@ fi
 
 if [[ "$MODE" == "spotify" ]]; then
   ./status.sh --spotify
-  cat <<'EOF'
+  say "pointing Spotify at Snapcast"
+  # librespot re-registers on every restart, so the Web API can only see it
+  # once the Spotify app has handed it credentials over zeroconf. If this
+  # fails, pick "Snapcast" once in the app's device picker.
+  ./spotify-device.sh || cat <<'EOF'
 
 Next: open Spotify, click the device picker (speaker icon, bottom right)
 and select "Snapcast".

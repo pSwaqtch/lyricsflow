@@ -5,3 +5,8 @@
 # Raw captures from measure-offset.py and manual diagnostics
 *.raw
 .DS_Store
+
+# Spotify Web API credentials and cached OAuth tokens (spotify-device.sh)
+/.env
+/.spotify-config
+/.spotify-token.json

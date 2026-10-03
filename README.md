@@ -148,6 +148,47 @@ dns-sd -B _spotify-connect._tcp        # expect an entry named "Snapcast"
 If "Snapcast" does not appear in Spotify's picker: both must be on the same
 LAN, and the app sometimes needs a restart to re-scan.
 
+### Switching devices from the terminal
+
+`./spotify-device.sh` moves Spotify Connect playback to the `Snapcast` device
+over the Web API, so the device picker does not have to be clicked by hand.
+`start.sh` calls it automatically at the end of a `spotify`-mode start.
+
+```sh
+./spotify-device.sh             # switch to "Snapcast"
+./spotify-device.sh --list      # show devices the Web API can see
+./spotify-device.sh --auth      # one-time browser authorisation
+./spotify-device.sh "Some Name" # switch to a different device
+```
+
+Credentials live in `.env` (gitignored, chmod 600):
+
+```
+CLIENT_ID=...
+CLIENT_SECRET=...
+```
+
+Register `http://127.0.0.1:8888/callback` as a redirect URI in the app at
+developer.spotify.com, then run `./spotify-device.sh --auth` once. The scopes
+are `user-read-playback-state` and `user-modify-playback-state`; a refresh
+token minted for other scopes returns `401 Permissions missing`. The cached
+token lands in `.spotify-token.json` (gitignored, chmod 600) and refreshes
+itself from then on.
+
+> **A zeroconf device is invisible to the Web API until the Spotify app
+> adopts it.** librespot advertises over mDNS, and only once the app hands it
+> credentials does it register against the account — so `GET
+> /me/player/devices` cannot see it before that. `dns-sd -B
+> _spotify-connect._tcp` showing `Snapcast` while `--list` does not is exactly
+> this state, not a fault.
+>
+> In practice: after any librespot restart (every `./start.sh`), pick
+> "Snapcast" once in the app. From then on this script switches to it freely.
+> `start.sh` falls back to printing the manual instruction when it cannot.
+
+Transfer needs an **active playback session** — with nothing playing anywhere,
+Spotify returns 404. It is also Premium-only.
+
 > librespot outputs a fixed **44100:16:2**, and that is what clients receive
 > on this stream — snapserver does not upconvert it to match the `Mac`
 > stream's 48000. Clients negotiate 44100 and their output device resamples if
