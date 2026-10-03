@@ -404,7 +404,7 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
             if (widget.onOpenSettings != null) ...[
               const SizedBox(height: 12),
               SoftIconButton(
-                tooltip: 'Settings (Ctrl+,)',
+                tooltip: 'Settings ($settingsShortcut)',
                 onTap: widget.onOpenSettings,
                 icon: const Icon(Icons.settings_rounded),
               ),
@@ -578,7 +578,7 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
                       ),
                     if (widget.onOpenSettings != null)
                       SoftIconButton(
-                        tooltip: 'Settings (Ctrl+,)',
+                        tooltip: 'Settings ($settingsShortcut)',
                         onTap: widget.onOpenSettings,
                         icon: const Icon(Icons.settings_rounded),
                       ),

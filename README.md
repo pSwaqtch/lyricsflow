@@ -24,7 +24,8 @@ no key). Nothing lyric-related is stored in this repo.
 │   ├── lib/               all app code — see "Architecture"
 │   ├── test/              unit + widget tests
 │   ├── windows/ macos/ …  platform runners (mostly `flutter create` output)
-│   └── run.ps1            run helper that reads the client ID from ../.env.local
+│   ├── run.ps1            run helper (Windows) that reads the client ID from ../.env.local
+│   └── run.sh             same for macOS / Linux
 ├── live-lyrics.ps1        terminal version (Windows media controls + lrclib)
 ├── .env.local             YOUR secrets — git-ignored, never commit
 └── README.md
@@ -83,6 +84,34 @@ The refresh token is stored (shared_preferences); you'll be asked to log in
 again only when the requested scopes change, or after you log out
 (Settings → Account). Logging out or switching account opens Spotify's
 account chooser (`show_dialog=true`) instead of reusing the browser session.
+
+## Setup (macOS) — written, not yet tested on a Mac
+
+1. Xcode (App Store) + command-line tools: `xcode-select --install`, then
+   `sudo xcodebuild -runFirstLaunch`. CocoaPods if Flutter asks for it
+   (`brew install cocoapods`).
+2. Flutter (stable) on PATH; `flutter doctor` must show the *Xcode* row ✓.
+3. Same Spotify app and `.env.local` as on Windows (redirect URI
+   `http://127.0.0.1:8888/callback`).
+4. Run:
+
+   ```bash
+   cd lyrics_app
+   flutter pub get
+   ./run.sh             # debug
+   ./run.sh --release   # release
+   ```
+
+   Or build an app bundle:
+
+   ```bash
+   flutter build macos --release --no-tree-shake-icons --dart-define=SPOTIFY_CLIENT_ID=<id>
+   # -> build/macos/Build/Products/Release/lyrics_app.app
+   ```
+
+On macOS: settings are also in the app menu (**Settings… ⌘,**), full screen
+is the green button / **⌃⌘F** / Esc to leave, and two-finger trackpad swipes
+open the side panels.
 
 ### Terminal version
 
@@ -204,6 +233,15 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
   panel needs an explicit height.
 - **Brightness:** the app never changes it. Dimming on dark backgrounds comes
   from Windows "Change brightness based on content" / AMD Vari-Bright.
+- **macOS specifics** (`_nativeFullScreen` in `main.dart`): native full screen
+  is animated and restores the windowed frame itself, so the Windows
+  content-zoom and `setBounds` workarounds are skipped; the app starts
+  windowed and enters full screen after the window is shown (a hidden window
+  can't). The runner starts the window hidden (`hiddenWindowAtLaunch`) so
+  Dart shows it once sized. The template's *Preferences…* menu item is renamed
+  *Settings…* and forwarded to Dart over the `lyrics_app/menu` channel,
+  because the native menu eats ⌘, before Flutter sees it. The sandbox needs
+  `network.client` (Spotify, lrclib) and `network.server` (loopback login).
 
 ---
 

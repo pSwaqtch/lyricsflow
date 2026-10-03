@@ -1,10 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'lyrics.dart' show WordTiming;
+
+/// Shortcut labels as shown in hints (macOS uses its own symbols).
+final settingsShortcut = Platform.isMacOS ? '⌘,' : 'Ctrl+,';
+final fullScreenShortcut = Platform.isMacOS ? '⌃⌘F / Esc' : 'F11 / Esc';
 
 /// How the active line lights up.
 enum HighlightStyle {

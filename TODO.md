@@ -164,8 +164,11 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 ### macOS
 
-- [ ] Entitlements: `com.apple.security.network.client` (and `.server` only
+- [x] Entitlements: `com.apple.security.network.client` (and `.server` only
       while loopback auth is used) in `DebugProfile`/`Release.entitlements`.
+- [x] macOS runner + Dart behaviour (native full screen, Settings… menu item,
+      hidden-at-launch window, `run.sh`). *Written on Windows — needs a test
+      run on a Mac.*
 - [ ] Sign with Developer ID, **notarize** + staple for direct download
       (`.dmg`), and/or ship via the Mac App Store (sandbox rules apply).
 

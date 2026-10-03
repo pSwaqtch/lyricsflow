@@ -23,6 +23,10 @@ const _pollInterval = Duration(milliseconds: 1500);
 const _tickInterval = Duration(milliseconds: 50);
 
 final _isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+
+/// macOS has its own animated full screen (own Space, restores the windowed
+/// frame by itself), so the Windows workarounds below are skipped there.
+final _nativeFullScreen = Platform.isMacOS;
 const _windowedSize = Size(1280, 800);
 const _windowSizeKey = 'window_size';
 
@@ -66,19 +70,27 @@ Future<void> main() async {
       WindowOptions(
         backgroundColor: Colors.black,
         title: 'Lyrics',
-        // Starting full screen: create the windowed frame at screen size.
+        // Windows, starting full screen: create the windowed frame at screen
+        // size (macOS restores its own windowed frame, so it gets the normal
+        // size and goes full screen after showing).
         // Leaving full screen restores this frame, and being screen-sized
         // means the first exit doesn't snap small before the shrink
         // animation runs; without a real frame, leaving full screen restores
         // a never-shown window and the app becomes invisible.
-        size: s.startFullScreen ? screen : (saved ?? _windowedSize),
+        size: s.startFullScreen && !_nativeFullScreen
+            ? screen
+            : (saved ?? _windowedSize),
         minimumSize: const Size(480, 360),
         center: true,
-        fullScreen: s.startFullScreen,
+        fullScreen: s.startFullScreen && !_nativeFullScreen,
       ),
       () async {
         await windowManager.show();
         await windowManager.focus();
+        // A hidden window can't enter macOS full screen; do it once shown.
+        if (s.startFullScreen && _nativeFullScreen) {
+          await windowManager.setFullScreen(true);
+        }
       },
     );
   } else {
@@ -164,6 +176,13 @@ class _LyricsScreenState extends State<LyricsScreen>
     // Global key handler: unlike Shortcuts widgets it doesn't depend on
     // keyboard focus, which panel buttons/sliders/tabs take away when clicked.
     HardwareKeyboard.instance.addHandler(_onKey);
+    // macOS app menu: Lyrics → Settings… (Cmd+,) is a native menu item, so
+    // the key never reaches Flutter; the runner forwards it here.
+    if (Platform.isMacOS) {
+      const MethodChannel('lyrics_app/menu').setMethodCallHandler((call) async {
+        if (call.method == 'openSettings') _openSettings();
+      });
+    }
     if (_isDesktop) {
       windowManager.addListener(this);
       _savedWindowSize().then((s) => _rememberedSize = s);
@@ -544,7 +563,8 @@ class _LyricsScreenState extends State<LyricsScreen>
   // screen instead of a maximized window that keeps the title bar.
   @override
   void onWindowMaximize() async {
-    if (_switching) return;
+    // macOS: the green button already means full screen; zoom stays zoom.
+    if (_switching || _nativeFullScreen) return;
     await _switchMode(() async {
       await windowManager.unmaximize();
       await _enterFullScreen();
@@ -572,7 +592,10 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (_fullScreen || _switching || !_s.rememberWindowSize) return;
     _saveSize?.cancel();
     _saveSize = Timer(const Duration(milliseconds: 500), () async {
-      if (_fullScreen || _switching) return;
+      // Also ask the window: macOS resizes during its full-screen animation.
+      if (_fullScreen || _switching || await windowManager.isFullScreen()) {
+        return;
+      }
       final size = await windowManager.getSize();
       _rememberedSize = size;
       final prefs = await SharedPreferences.getInstance();
@@ -603,12 +626,14 @@ class _LyricsScreenState extends State<LyricsScreen>
   }
 
   Future<void> _enterFullScreen() async {
+    if (_nativeFullScreen) return windowManager.setFullScreen(true);
     final before = await windowManager.getBounds();
     await windowManager.setFullScreen(true);
     _zoomFromOld(before, Offset.zero & _screenRect.size);
   }
 
   Future<void> _exitFullScreen() async {
+    if (_nativeFullScreen) return windowManager.setFullScreen(false);
     final before = _screenRect;
     await windowManager.setFullScreen(false);
     final after = _windowedRect;
@@ -851,7 +876,7 @@ class _LyricsScreenState extends State<LyricsScreen>
               ),
               const SizedBox(height: 10),
               SoftIconButton(
-                tooltip: 'Settings (Ctrl+,)',
+                tooltip: 'Settings ($settingsShortcut)',
                 onTap: _openSettings,
                 icon: const Icon(Icons.settings_rounded),
               ),

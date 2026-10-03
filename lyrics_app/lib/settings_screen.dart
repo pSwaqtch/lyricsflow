@@ -140,7 +140,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Padding(
                   padding: const EdgeInsets.only(left: 14, bottom: 4),
                   child: Text(
-                    'Saved automatically.\nCtrl+, or right-click opens this.',
+                    'Saved automatically.\n'
+                    '$settingsShortcut or right-click opens this.',
                     style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.3),
                         fontSize: 11,
@@ -526,7 +527,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _ToggleRow(
           label: 'Left panel',
           hint: 'Now playing and controls. Without it, open settings with '
-              'Ctrl+, or a right-click.',
+              '$settingsShortcut or a right-click.',
           value: s.leftPanel,
           onChanged: (v) => _set((s) => s.copyWith(leftPanel: v)),
         ),
@@ -623,8 +624,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         _ToggleRow(
           label: 'Keyboard shortcuts',
-          hint: 'Space play/pause · ← → previous/next · F11 / Esc full '
-              'screen. Ctrl+, always opens settings.',
+          hint: 'Space play/pause · ← → previous/next · $fullScreenShortcut '
+              'full screen. $settingsShortcut always opens settings.',
           value: s.keyboardShortcuts,
           onChanged: (v) => _set((s) => s.copyWith(keyboardShortcuts: v)),
         ),
