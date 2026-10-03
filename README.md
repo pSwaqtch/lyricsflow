@@ -188,6 +188,15 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
 
 ---
 
+## Roadmap
+
+Planned work is tracked in [TODO.md](TODO.md): Spotify account info /
+log out / re-login, a settings screen to customize lyrics style, fonts,
+background, panels and buttons, an app icon, and public distributable builds
+for Windows, Android, iOS and macOS.
+
+---
+
 ## Debugging & tests
 
 ```powershell

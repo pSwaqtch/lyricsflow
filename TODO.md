@@ -1,0 +1,204 @@
+# TODO
+
+Planned features. See [README.md](README.md) for the current architecture.
+
+---
+
+## 1. Spotify account: profile, log out, re-login
+
+Show who is signed in and let the user switch or sign out.
+
+- [ ] **Fetch the profile** — `GET /v1/me` in `SpotifyClient` (`spotify.dart`):
+  - display name, profile picture (`images`), profile URL
+  - email (needs scope `user-read-email`)
+  - country, subscription (`product`: premium / free), followers
+    (need `user-read-private`)
+  - ⚠️ Check which fields `/me` still returns for Development Mode apps after
+    the Feb 2026 Web API changes; hide anything missing instead of failing.
+  - Adding scopes forces one re-login automatically (stored-scopes check).
+- [ ] **Account section** (in the Settings screen, and/or a small avatar in the
+      left panel): picture, name, email, plan badge (Premium / Free).
+  - Free accounts: explain that play/pause/seek/volume/skip need Premium, and
+    grey those controls out instead of failing on click.
+- [ ] **Log out** — clear the stored refresh token + scopes
+      (`SpotifyClient.logout()` already exists), stop polling, return to the
+      "Connect Spotify" screen.
+- [ ] **Re-login / switch account** — log out, then start the PKCE flow again.
+      Pass `show_dialog=true` to `/authorize` so Spotify offers to pick a
+      different account instead of silently reusing the browser session.
+- [ ] Clear per-account caches on logout (lyrics-version choices are keyed by
+      track, so they can stay; queue/recent/liked state must reset).
+
+---
+
+## 2. Settings screen (customize the whole app)
+
+A small overlay/dialog opened from a **settings (gear) button** — e.g. in the
+left panel's bottom row next to like / full screen — plus a keyboard shortcut
+(e.g. `Ctrl+,`). Settings persist with `shared_preferences` and apply live.
+
+Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
+(InheritedNotifier / ValueNotifier), so widgets read it instead of constants.
+
+### Lyrics (the main screen)
+
+- [ ] **Highlight style**
+  - *Flow* — continuous left→right sweep through each word (current)
+  - *Discrete words* — each word lights up whole when it starts
+  - *Line only* — whole line lights up, no per-word timing
+- [ ] Glow on/off and strength; word lift on/off
+- [ ] Text alignment: centre (current) / left (Apple Music)
+- [ ] Text size (scale factor on top of the width-based size)
+- [ ] Blur + dimming of inactive lines on/off, dim level
+- [ ] Number of surrounding lines visible (or "compact" mode)
+- [ ] Timing offset slider (replaces the `_leadMs` constant, ± seconds)
+- [ ] Word-timing tuning (advanced): comma/stop pauses, last-word hold
+- [ ] Instrumental dots on/off
+- [ ] Lyrics source preference: prefer native script / prefer romanized
+      (replaces `preferNativeScript`)
+
+### Fonts per language / script
+
+- [ ] Font family per script (Latin, Devanagari, Arabic, CJK, …), with
+      fallbacks; detected script already exists (`scriptName` in `lyrics.dart`)
+- [ ] Font weight (currently w800)
+- [ ] Optionally bundle a few good fonts (e.g. Noto Sans Devanagari) as assets
+      instead of relying on the OS fallback
+
+### Background & visuals
+
+- [ ] Background: living album art (current) / static blurred cover /
+      solid colour / pure black
+- [ ] Background motion speed, darkness tint, colour boost, grain on/off
+- [ ] **Sparkle progress line** at the bottom: on/off, brightness,
+      twinkle on/off
+- [ ] **Buttons: soft glow (current) vs solid** (filled play button, solid
+      selected tab / tiles)
+
+### Panels & controls
+
+- [ ] Enable/disable the **left panel** and **right panel** individually
+- [ ] Panel open triggers: edge hover / two-finger swipe / both
+- [ ] Auto-hide delay for swipe-opened panels (now 3.5 s, shared with
+      lyrics re-follow)
+- [ ] Right panel tabs to show (Lyrics / Up next / Recent)
+- [ ] Toggle individual controls: volume, like, full-screen button, times
+
+### Window & behaviour
+
+- [ ] Start in full screen or windowed; remember last window size
+- [ ] Double-click toggles full screen on/off
+- [ ] Keep screen awake on/off (wakelock)
+- [ ] Keyboard shortcuts on/off (Space / arrows / F11 / Esc)
+- [ ] Reset all settings to defaults
+
+### Account
+
+- [ ] The account section from §1 (profile, log out, switch account)
+
+---
+
+## 3. App icon & identity
+
+- [ ] Design an original app icon (lyrics / sound-wave motif). It must **not**
+      use Spotify's logo, name or green per Spotify's branding guidelines.
+- [ ] Pick a public app name without "Spotify" in it (e.g. "… for Spotify"
+      wording only as allowed by the guidelines).
+- [ ] Generate all sizes with `flutter_launcher_icons` (Windows `.ico`,
+      macOS `AppIcon.appiconset`, iOS `AppIcon`, Android adaptive icon +
+      monochrome for Android 13+ themed icons).
+- [ ] Replace the placeholder bundle / application id `com.example.lyrics_app`
+      on every platform (Android `applicationId`, iOS/macOS
+      `PRODUCT_BUNDLE_IDENTIFIER`), window title, `pubspec.yaml` description.
+
+---
+
+## 4. Public, distributable builds (Windows, Android, iOS, macOS)
+
+### Blockers to clear first
+
+- [ ] **Spotify quota:** Development Mode apps only work for users added in the
+      dashboard. Apply for **extended quota mode** (review by Spotify; check
+      current eligibility rules) before any public release.
+- [ ] **Spotify Developer Terms & branding** review (naming, logo use,
+      attribution, no implied endorsement).
+- [ ] **Lyrics rights:** displaying third-party lyrics (lrclib) in a publicly
+      distributed app raises copyright/licensing questions. Investigate a
+      licensed lyrics provider or keep the app personal/open-source-only;
+      app stores may reject unlicensed lyrics.
+- [ ] Privacy policy (required by Play Store / App Store): what is stored
+      (refresh token, preferences), what is sent where (Spotify, lrclib).
+
+### Cross-platform code work
+
+- [ ] **Mobile-friendly auth:** the loopback `HttpServer` redirect
+      (`127.0.0.1:8888`) won't work reliably on iOS/Android. Use a custom
+      scheme / app link redirect (e.g. `lyricsapp://callback`) via
+      `flutter_web_auth_2` or `app_links`; register it in the Spotify
+      dashboard. Keep loopback for desktop.
+- [ ] Store tokens securely (`flutter_secure_storage`: Keychain / Keystore)
+      instead of `shared_preferences`.
+- [ ] Guard desktop-only code (`window_manager`, full-screen, edge hover) and
+      design touch equivalents: swipe-in panels, tap to show controls,
+      landscape/portrait layouts, safe areas / notches.
+- [ ] Verify `wakelock_plus`, immersive mode and background polling behaviour
+      on mobile (app paused → stop polling).
+
+### Android
+
+- [ ] `INTERNET` permission in `src/main/AndroidManifest.xml` (debug-only now).
+- [ ] Release signing (upload keystore, `key.properties`, not committed).
+- [ ] `flutter build appbundle` → Google Play Console (internal testing →
+      closed → production); target current API level requirements.
+
+### iOS
+
+- [ ] Apple Developer Program membership, bundle id, signing & provisioning.
+- [ ] URL scheme for the auth redirect in `Info.plist`.
+- [ ] `flutter build ipa` → TestFlight → App Store review.
+
+### macOS
+
+- [ ] Entitlements: `com.apple.security.network.client` (and `.server` only
+      while loopback auth is used) in `DebugProfile`/`Release.entitlements`.
+- [ ] Sign with Developer ID, **notarize** + staple for direct download
+      (`.dmg`), and/or ship via the Mac App Store (sandbox rules apply).
+
+### Windows
+
+- [ ] Release build includes `--no-tree-shake-icons` (see README gotchas) and
+      the client ID via `--dart-define`; ship the whole
+      `build\windows\x64\runner\Release` folder (exe + DLLs + `data\`).
+- [ ] App metadata: product name, company, version, copyright in
+      `windows/runner/Runner.rc`; icon in `windows/runner/resources/app_icon.ico`.
+- [ ] Installer: **MSIX** (`msix` package; clean install/uninstall, auto-update
+      via App Installer) or **Inno Setup** `.exe` for a classic installer;
+      Start-menu shortcut, uninstall entry.
+- [ ] Bundle / check the **VC++ runtime** (MSVC redistributable) on clean
+      machines.
+- [ ] **Code signing** (OV/EV certificate or Azure Trusted Signing) so
+      SmartScreen doesn't block the download.
+- [ ] Distribution: GitHub Releases and/or **Microsoft Store** (MSIX), plus
+      `winget` manifest for `winget install`.
+- [ ] Test on a clean Windows 10 + 11 machine: HiDPI scaling, multi-monitor
+      full screen, touchpad gestures, loopback login through the firewall
+      (port 8888 prompt).
+
+### Release pipeline
+
+- [ ] Versioning scheme (`pubspec.yaml` `version:`), changelog.
+- [ ] CI (e.g. GitHub Actions / Codemagic): analyze + test on every push,
+      build signed artifacts per platform on tags. Secrets (Spotify client ID,
+      signing keys) only as CI secrets.
+
+---
+
+## Notes for implementation
+
+- Many current tunables are top-level constants (`_leadMs`, `_dim`, `_edge`,
+  `_glowRiseMs`, `_tailMs`, `_wordBase`, `_commaPause`, …); move the
+  user-facing ones into the settings model.
+- Settings UI should follow the app's "no hard edges" style: soft glows,
+  faded backgrounds, no Material outlines/ripples.
+- Add tests for the settings model (load/save/defaults) and for each lyrics
+  highlight style.
