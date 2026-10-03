@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Show what snapserver thinks is going on, and optionally switch streams.
 #
-#   ./status.sh             # report streams, clients, processes
+#   ./status.sh             # report streams, clients, processes, devices
 #   ./status.sh --spotify   # move every client to the Spotify stream
 #   ./status.sh --mac       # move every client to the Mac (system capture) stream
 
@@ -76,4 +76,27 @@ out = subprocess.run(["SwitchAudioSource", "-c", "-t", "output"],
                      capture_output=True, text=True)
 if out.returncode == 0:
     print(f"\nMac output device: {out.stdout.strip()}")
+
+# Which Connect device Spotify is playing on. Reuses spotify-device.sh so the
+# OAuth handling lives in one place; stays quiet if it is not set up.
+spot = subprocess.run(["./spotify-device.sh", "--list"],
+                      capture_output=True, text=True, timeout=30)
+print("\nSPOTIFY DEVICES")
+if spot.returncode == 0:
+    lines = [l for l in spot.stdout.splitlines() if l.strip()]
+    for l in lines:
+        # "  * Name   Type   id" -> keep the marker, drop the id
+        marker, rest = ("*" if l.startswith("  *") else " "), l[3:]
+        name, _, tail = rest.partition("  ")
+        kind = tail.strip().split()[0] if tail.strip() else ""
+        print(f"  {marker} {name.strip():24} {kind}".rstrip())
+    if not lines:
+        print("  (none visible)")
+    elif not any(l.startswith("  *") for l in lines):
+        print("  (none active)")
+    if "Snapcast" not in spot.stdout:
+        print("  Snapcast is not visible to the Web API -- "
+              "check librespot's cached credential (see snapserver.conf)")
+else:
+    print("  (unavailable -- try ./spotify-device.sh --list)")
 PY
