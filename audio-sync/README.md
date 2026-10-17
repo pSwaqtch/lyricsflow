@@ -13,7 +13,7 @@ independently.
 Already installed on this Mac; listed for rebuilding elsewhere.
 
 ```sh
-brew install snapcast sox librespot switchaudio-osx
+brew install snapcast sox librespot shairport-sync switchaudio-osx
 brew install --cask blackhole-2ch      # needed only for the Mac (system) stream
 ```
 
@@ -22,6 +22,7 @@ brew install --cask blackhole-2ch      # needed only for the Mac (system) stream
 | `snapcast` | server + client (0.35.0; keep the ROG's client on the same version) |
 | `sox` | captures BlackHole via CoreAudio — **not** ffmpeg, see below |
 | `librespot` | Spotify Connect receiver for the `Spotify` stream |
+| `shairport-sync` | AirPlay receiver for the `AppleMusic` stream |
 | `switchaudio-osx` | sets the output device from the CLI |
 | `blackhole-2ch` | virtual device for whole-system capture |
 
@@ -32,13 +33,17 @@ see [ROG (Windows 11) setup](#rog-windows-11-setup).
 
 Both machines autostart now — the Mac via LaunchAgents, the ROG via a
 scheduled task. This section is for restarting by hand.
-Run `./start.sh` from the repo root, or do it by hand:
+Run `./start.sh` from the `audio-sync` directory to select Spotify. For Apple
+Music, follow [Apple Music through AirPlay](#apple-music-through-airplay)
+after starting the services. The commands below are the manual alternative
+when the LaunchAgents are unloaded; do not start a second server alongside
+the installed agent.
 
 ```sh
-# 1. Mac output must be the SPEAKERS (not BlackHole) for the Spotify stream
+# 1. Mac output for the Spotify and AppleMusic streams
 SwitchAudioSource -s "MacBook Pro Speakers" -t output
 
-# 2. Server — launches sox and librespot as its two sources
+# 2. Server — launches sox, librespot, and shairport-sync as its sources
 snapserver -c ./snapserver.conf &
 
 # 3. Mac's own client
@@ -103,7 +108,7 @@ launchctl bootout gui/$(id -u)/com.audiosync.client
 launchctl bootout gui/$(id -u)/com.audiosync.server
 ```
 
-(sox and librespot are snapserver's children and go with it.)
+(sox, librespot, and shairport-sync are snapserver's children and go with it.)
 
 Logs are opt-in: `/tmp/snapserver.log` and `/tmp/snapclient.log`, nothing
 printed after the script exits. `tail -f /tmp/snapserver.log` to watch.
@@ -177,28 +182,30 @@ in the bundle's `Info.plist` should match.
 
 ```
   Spotify app ──(Spotify Connect)──> librespot ──┐
-                                                 │
+  Music app ──(AirPlay)──> shairport-sync ───────┤
   system audio ──> BlackHole 2ch ──> sox ────────┤
-                                                 │
-                          Mac (z-mac.local) ── snapserver ──┬── snapclient (Mac → Speakers)
-                                                            ├── snapclient (ROG, 192.168.1.10)
-                                                            └── Snapdroid  (Android, WiFi)
+                                              │
+                     Mac (z-mac.local) ── snapserver
+                                              ├── snapclient (Mac → Speakers)
+                                              ├── snapclient (ROG → wired headphones)
+                                              └── Snapdroid  (Android, WiFi)
 ```
 
-Two independent sources, selectable per group:
+Three independent sources, selectable per group:
 
 | Stream | Source | Captures |
 |---|---|---|
 | **`Spotify`** | librespot | Spotify only — notifications and calls stay out |
+| **`AppleMusic`** | shairport-sync | Audio sent to "Snapcast AirPlay" from Music |
 | **`Mac`** | sox + BlackHole | Everything the Mac plays |
 
-Audio is encoded as FLAC and distributed to all clients, which play it in
-timestamped sync.
+Spotify and Apple Music are encoded as FLAC and distributed to clients, which
+play them in timestamped sync. The installed `Mac` capture source has a PCM
+override for browser playback; the repository's default for that source is FLAC.
 
-**Currently on the `Spotify` stream**, with system output set to *MacBook Pro
-Speakers*. The two sources are mutually exclusive in practice: the `Mac`
-stream only carries audio when system output points at BlackHole, and doing
-that silences the Mac's own speakers (see
+For `Spotify` and `AppleMusic`, leave system output on *MacBook Pro Speakers*.
+The `Mac` stream only carries system audio when output points at BlackHole,
+and doing that silences the Mac's own speakers (see
 [Local playback on the Mac](#local-playback-on-the-mac)).
 
 ## Current state
@@ -209,8 +216,69 @@ that silences the Mac's own speakers (see
 | ROG     | client          | 192.168.1.10   | Yes (task)| Working — tray control, see [Snapclient tray](#snapclient-tray-rog) |
 | Android | client          | DHCP (WiFi)    | No        | Snapdroid — see [Android setup](#android-setup) |
 
-Ports: **1704** streaming, **1705** JSON-RPC control, **1780** web UI.
+Ports: **1704** streaming, **1705** JSON-RPC control, **1780** web UI,
+**5001** AirPlay RTSP.
 The macOS firewall is disabled, so no port rules were needed.
+
+## Apple Music through AirPlay
+
+Music sends audio to **Snapcast AirPlay**, and Snapcast distributes its
+`AppleMusic` stream to the Mac speakers and Windows wired headphones.
+The Mac's default output stays **MacBook Pro Speakers**.
+
+1. In Music's AirPlay picker, select **Snapcast AirPlay** as the only output.
+   Leave the separate computer output unchecked: the Mac already plays through
+   its Snapcast client, and selecting both paths would cause an echo.
+2. Select `AppleMusic` for both clients in [Snapweb](http://z-mac.local:1780),
+   or run `./status.sh --apple-music`.
+3. Play a song in Music. `./status.sh` should show `AppleMusic playing` and
+   both `mac-local` and `rog` on that stream.
+
+Shairport Sync 5.6 is launched by the existing Snapcast LaunchAgent through
+the `airplay://` source in `snapserver.conf`. **Do not run
+`brew services start shairport-sync`**: Snapcast owns the receiver process.
+Its RTSP port is **5001**, because macOS already uses 5000 and 7000 for its
+built-in AirPlay receiver. AirPlay adds playback-control delay; both machines
+receive the same buffered stream and retain their Snapcast latency trims.
+
+The installed LaunchAgent reads
+`/Volumes/Power/projects/audio-sync/snapserver.conf`; this checkout contains
+the corresponding source entry for rebuilding. Restart the existing agent
+after editing that installed configuration. The receiver comes back at Mac
+login; `./start.sh` explicitly selects Spotify, so select `AppleMusic` again
+after using that script. Return to Spotify with `./status.sh --spotify` and
+select **Snapcast** in Spotify's device picker.
+
+The source uses [Snapcast's AirPlay integration](https://github.com/snapcast/snapcast/blob/v0.35.0/doc/configuration.md#airplay).
+It does not require a macOS multi-output device or BlackHole routing.
+See [the AirPlay decision record](docs/adr/apple-music-airplay.md) for ownership
+and routing constraints.
+
+### Verified installation — 2026-10-18
+
+The user confirmed Apple Music plays correctly on both computers after
+restarting the Windows client following a WASAPI device error.
+
+| Setting | Installed value |
+|---|---|
+| Music output | `Snapcast AirPlay` only; direct computer playback deselected |
+| Snapcast stream | `AppleMusic` on `mac-local` and `rog` |
+| macOS default output | `MacBook Pro Speakers` |
+| Windows output | Wired `Headphones (Realtek(R) Audio)`, pinned by device ID |
+| Snapcast buffer | 400 ms |
+| Client compensation | Mac CLI `--latency 35`, Mac server trim 0 ms, Windows server trim 30 ms |
+| Windows AC power | Sleep and hibernation timeouts disabled on the active power plan |
+
+The temporary **Mac + Windows** multi-output device was removed. Battery power
+settings were preserved, and Parsec was quit during echo troubleshooting.
+The earlier 80–150 ms Snapcast buffer experiments were reverted to 400 ms for
+music playback. These are installation settings, not a new virtual-device
+requirement.
+
+The live `Mac` capture source additionally retains `codec=pcm&chunk_ms=10`
+from browser-audio tuning. That override affects neither the `Spotify` nor
+the `AppleMusic` source. Apply future source changes to the installed config
+explicitly rather than overwriting it with this checkout's defaults.
 
 ## Spotify-only capture (librespot)
 
@@ -337,8 +405,8 @@ was at 48000.
 
 ## Local playback on the Mac
 
-**On the `Spotify` stream this just works.** Set system output to the
-Speakers and run the Mac's snapclient:
+For **`Spotify` and `AppleMusic`**, set system output to the Speakers and run
+the Mac's snapclient:
 
 ```sh
 SwitchAudioSource -s "MacBook Pro Speakers" -t output   # brew install switchaudio-osx
@@ -358,9 +426,11 @@ the audio doubled. This build cannot be pointed elsewhere — `--player
 "coreaudio:?"` reports *"No options available for coreaudio"*, and there is
 no `-s`/device flag.
 
-So for whole-system capture *with* local sound, the only option is a
+The previous whole-system capture experiment used a
 **Multi-Output Device** in Audio MIDI Setup containing **MacBook Pro Speakers
-+ BlackHole 2ch**, set as the system output — and no Mac snapclient.
++ BlackHole 2ch**, set as the system output, with no Mac snapclient. That
+temporary device has been removed. The notes below describe the experiment;
+use the direct Spotify or Apple Music source for the current setup.
 
 > **The clock assignment matters.** `MacBook Pro Speakers` must be the
 > **Primary Device**, with **drift correction enabled on BlackHole 2ch**.
@@ -375,22 +445,23 @@ So for whole-system capture *with* local sound, the only option is a
 
 Note the tradeoff there: with a Multi-Output Device the Mac hears audio
 *directly*, bypassing Snapcast, so it plays ~400ms **ahead** of the ROG and
-its latency cannot be trimmed. The `Spotify` stream has no such problem,
+its latency cannot be trimmed. The `Spotify` and `AppleMusic` streams avoid this,
 because the Mac goes through snapclient like everyone else.
 
 ### Capturing one app only
 
-Solved for Spotify by [librespot](#spotify-only-capture-librespot) — it
-receives from the app directly, so no capture or routing is involved.
+Spotify uses [librespot](#spotify-only-capture-librespot), and Music uses
+[Shairport Sync](#apple-music-through-airplay). Both receive audio directly
+through the app's own device picker.
 
-For **any other single app**, it remains impossible with this toolchain:
+Capturing an arbitrary app's audio is not implemented by this toolchain:
 
 | Layer | Why not |
 |---|---|
 | sox | Captures a *device*, not a process |
 | Spotify | No output-device picker in this version (checked `~/Library/Application Support/Spotify/prefs` — no audio-device key) |
 | Background Music | Per-app *volume* only; one global output device. Tried and uninstalled |
-| snapclient | Cannot select an output device |
+| Mac snapclient | Uses the macOS default output; the Windows build supports device selection |
 
 macOS 14.4+ has a real per-app capture API (Core Audio process taps), but
 nothing in this chain uses it. The tools that do are paid — Loopback (~$99)
@@ -398,8 +469,8 @@ is the one built for this; Audio Hijack (~$59) also works.
 
 ## Running it
 
-The Mac server does not survive a reboot and is started manually. The ROG
-client autostarts.
+The Mac server and local client start at login through LaunchAgents. The ROG
+client starts through its scheduled task.
 
 Use the scripts rather than doing this by hand:
 
@@ -409,6 +480,7 @@ Use the scripts rather than doing this by hand:
 | `./start.sh --system` | Bring-up for the **Mac** (whole-system) stream: output → BlackHole, and *no* Mac client |
 | `./status.sh` | Streams, clients, processes, current output device |
 | `./status.sh --spotify` | Move every connected client to the `Spotify` stream |
+| `./status.sh --apple-music` | Move every connected client to the `AppleMusic` stream |
 | `./status.sh --mac` | Move every connected client to the `Mac` stream |
 
 `start.sh` kills anything already running first, so it is safe to re-run.
@@ -419,16 +491,16 @@ By hand, if you prefer:
 # Start the server (from the repo root, so ./snapserver.conf resolves)
 snapserver -c ./snapserver.conf
 
-# Mac's own client (safe on the Spotify stream — see the warning below)
+# Mac's own client (safe on Spotify and AppleMusic with output on Speakers)
 snapclient -h 127.0.0.1 --hostID mac-local
 ```
 
-Both **sox** and **librespot** are launched by snapserver as stream sources —
-do not start them separately.
+**sox**, **librespot**, and **shairport-sync** are launched by snapserver as
+stream sources; do not start them separately.
 
 > Do **not** start a snapclient on the Mac while system output is BlackHole
 > (i.e. while using the `Mac` stream). It plays back into the capture, so the
-> ROG hears everything doubled. It is safe on the `Spotify` stream, where
+> ROG hears everything doubled. It is safe on `Spotify` and `AppleMusic`, where
 > output is the Speakers. See
 > [Local playback on the Mac](#local-playback-on-the-mac).
 
@@ -507,8 +579,9 @@ repo):
 
 - **`ExecutionTimeLimit`** defaults to **72 hours**, after which Windows stops
   the task even though nothing is wrong. Set to `PT0S` (no limit).
-- **No restart on failure.** Added `RestartOnFailure` at 1-minute intervals,
-  so a dropped connection or crash recovers on its own.
+- **No restart on task failure.** The XML has `RestartOnFailure` at 1-minute
+  intervals, but the VBS launcher exits immediately after spawning snapclient.
+  A later client crash is not a task failure and still needs a client restart.
 
 Install or reinstall it with:
 
@@ -533,17 +606,32 @@ Two constraints forced this:
 A logon-triggered scheduled task runs in the interactive session (audio works)
 and outlives SSH.
 
-Manual control:
+Start from the scheduled task, or use **Restart** / **Stop** in the Windows
+tray. To stop from a local PowerShell session, stop the client process itself;
+`schtasks /End` alone cannot stop the detached child:
 
-```
-schtasks /Run /TN Snapclient
-schtasks /End /TN Snapclient
+```powershell
+# Start playback through the scheduled task.
+Start-ScheduledTask -TaskName Snapclient
+# Stop playback by terminating the client.
+Get-Process -Name snapclient -ErrorAction SilentlyContinue | Stop-Process
 ```
 
-The client currently outputs to device `0: default` (Realtek speakers). List
-alternatives with `C:\snapcast\snapclient.exe --list` and pass `-s <index>` to
-change it. Unlike the macOS build, the Windows (WASAPI) player *does* support
-device selection.
+The installed `C:\snapcast\snapclient-hidden.vbs` pins the wired Realtek
+headphones using this argument:
+
+```text
+--soundcard {0.0.0.00000000}.{550354c9-9d55-43cf-a40d-ffe1a9bf218f}
+```
+
+List devices with `C:\snapcast\snapclient.exe --list`. Device IDs are specific
+to the machine; use the ID printed for its wired headphones when rebuilding.
+The repository's VBS launcher still uses the default output, so preserve the
+installed headphone argument when deploying it. The installed backup is
+`C:\snapcast\snapclient-hidden.before-wired.vbs`.
+
+The active Windows power plan has AC standby and hibernation timeouts set to
+zero to keep playback running while plugged in. Battery settings are unchanged.
 
 ### Clock sync
 
@@ -627,13 +715,14 @@ terminal. `snapclient-tray.ps1` plus `snapclient-tray.vbs` in this repo, both
 deployed to `C:\snapcast\`.
 
 It **drives the existing `Snapclient` scheduled task** rather than owning
-`snapclient.exe` itself, so autostart-at-logon and the 999-retry
-restart-on-failure keep working exactly as before. The tray is only a remote
-control; deleting it changes nothing about how the client runs.
+`snapclient.exe` itself, preserving autostart at logon. It checks the client
+process because the detached launcher can leave the task at `Ready` during
+playback. The tray provides manual recovery after a client crash; deleting it
+does not change how the task launches the client.
 
 | Action | Icon | What it does |
 |---|---|---|
-| Double-click icon | — | Restart (`schtasks /End` then `/Run`) |
+| Double-click icon | — | End the task, stop the client process, then run the task |
 | Right-click → Restart | circular arrow | Same, explicitly |
 | Right-click → Start | green triangle | Runs the task |
 | Right-click → Stop | red square | Ends the task and kills the client |
@@ -724,9 +813,9 @@ at logon regardless, so audio works either way.
 
 ## Configuration notes
 
-See `snapserver.conf`. It defines **two sources** — `Mac` (sox + BlackHole)
-and `Spotify` (librespot). Both run whenever the server runs; clients choose
-between them per group.
+See `snapserver.conf`. It defines **three sources** — `Mac` (sox + BlackHole),
+`Spotify` (librespot), and `AppleMusic` (Shairport Sync). All run whenever the
+server runs; clients choose between them per group.
 
 Values worth understanding:
 
@@ -805,8 +894,8 @@ than guessing.
 
 ## Troubleshooting
 
-**No audio reaching the server.** Confirm the Mac's system output is set to
-BlackHole 2ch (or a Multi-Output Device containing it), not the speakers
+**No audio on the `Mac` capture stream.** Confirm the Mac's system output is
+set to BlackHole 2ch (or a Multi-Output Device containing it), not the speakers
 directly. Then verify BlackHole is actually carrying signal:
 
 ```sh
@@ -918,6 +1007,25 @@ running, snapserver failed to launch it — check the server log.
 yet. Selecting "Snapcast" in Spotify's picker is what starts it; the stream
 flips to `playing` once audio flows.
 
+**The `AppleMusic` stream stays `idle`.** Select **Snapcast AirPlay** inside
+Music and play a track. Confirm `shairport` is running in `./status.sh` and
+inspect `/tmp/snapserver.log` for receiver startup errors. Leave macOS system
+output on **MacBook Pro Speakers**.
+
+**Apple Music plays twice on the Mac.** Select only **Snapcast AirPlay** in
+Music. The direct computer output would add a second path alongside the local
+Snapcast client.
+
+**Windows plays, then stops with `HRESULT fault status: 88890004`.** This was
+observed during Apple Music setup. The error is
+[`AUDCLNT_E_DEVICE_INVALIDATED`](https://learn.microsoft.com/en-us/windows/win32/coreaudio/recovering-from-an-invalid-device-error):
+the audio endpoint became unavailable or was reconfigured. Confirm the wired
+headphones are connected, then use **Restart** in the Windows tray. If the
+client process has already exited, running `schtasks /Run /TN Snapclient`
+also restores it. This recovered playback on both computers during verification.
+Check `C:\snapcast\client.log` if it recurs; the current launcher does not
+supervise the child process, so automatic recovery is not guaranteed.
+
 **The ROG stops connecting after a reboot, but its process is running.**
 Almost certainly the Mac's IP changed — it is DHCP, and has moved before
 (192.168.1.8 → 192.168.1.5). A hardcoded `-h <ip>` in the scheduled task then
@@ -944,8 +1052,9 @@ repo):
 
 - **`ExecutionTimeLimit`** defaults to **72 hours**, after which Windows stops
   the task even though nothing is wrong. Set to `PT0S` (no limit).
-- **No restart on failure.** Added `RestartOnFailure` at 1-minute intervals,
-  so a dropped connection or crash recovers on its own.
+- **No restart on task failure.** The XML retries the launcher at 1-minute
+  intervals if it fails. A crash of its detached snapclient child still needs
+  the recovery described above.
 
 Install or reinstall it with:
 
@@ -991,7 +1100,7 @@ ssh krupal-win "w32tm /query /status"   # confirm a real time source
 - Latency tuning once all three clients are connected. `buffer` is at 400 and
   stays there; the phone gets a per-client trim in Snapweb instead, so the
   wired clients keep their current headroom.
-- Per-app capture for anything other than Spotify — needs a paid tool, see
+- Per-app capture beyond Spotify Connect and Music's AirPlay output — see
   [Capturing one app only](#capturing-one-app-only).
 - **A cross-platform GUI to manage the whole system.** Today every operation
   is split across a terminal on the Mac, `ssh` into the ROG, `schtasks`, and
@@ -1005,9 +1114,9 @@ ssh krupal-win "w32tm /query /status"   # confirm a real time source
   | Area | Mac | Windows (ROG) |
   |---|---|---|
   | Service | start/stop snapserver + snapclient (`start.sh`) | start/stop the `Snapclient` scheduled task |
-  | Service health | are sox and librespot alive? | is the task `Running`, and what was `Last Result`? |
+  | Service health | are sox, librespot, and shairport-sync alive? | is snapclient running and connected? Task state alone is insufficient |
   | Audio device | switch output Speakers ↔ BlackHole (`SwitchAudioSource`) | pick snapclient's output (`--list`, `-s <index>`) |
-  | Autostart | LaunchAgents in `launchd/` (KeepAlive + RunAtLoad) | task XML: time limit, restart-on-failure |
+  | Autostart | LaunchAgents in `launchd/` (KeepAlive + RunAtLoad) | logon task; detached client crash recovery remains manual |
   | Reachability | — | is the server resolvable as `z-mac.local`, and is 1704 open? |
 
   Also worth surfacing: the "select Snapcast in Spotify" step, which is the

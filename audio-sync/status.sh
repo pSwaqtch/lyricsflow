@@ -3,6 +3,7 @@
 #
 #   ./status.sh             # report streams, clients, processes, devices
 #   ./status.sh --spotify   # move every client to the Spotify stream
+#   ./status.sh --apple-music # move every client to the AppleMusic stream
 #   ./status.sh --mac       # move every client to the Mac (system capture) stream
 
 set -uo pipefail
@@ -11,9 +12,10 @@ cd "$(dirname "$0")"
 TARGET=""
 case "${1:-}" in
   --spotify) TARGET="Spotify" ;;
+  --apple-music) TARGET="AppleMusic" ;;
   --mac)     TARGET="Mac" ;;
   "")        ;;
-  *) echo "usage: $0 [--spotify|--mac]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--spotify|--apple-music|--mac]" >&2; exit 2 ;;
 esac
 
 python3 - "$TARGET" <<'PY'
@@ -68,6 +70,7 @@ print("\nPROCESSES")
 for name, pat in (("snapserver", "snapserver -c"),
                   ("sox", "sox -q -t coreaudio"),
                   ("librespot", "librespot"),
+                  ("shairport", "shairport-sync"),
                   ("snapclient", "snapclient -h 127.0.0.1")):
     r = subprocess.run(["pgrep", "-f", pat], capture_output=True)
     print(f"  {name:11} {'running' if r.returncode == 0 else 'NOT running'}")
