@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import 'lyrics.dart';
 import 'settings.dart';
 import 'soft_widgets.dart';
-import 'spotify.dart';
+import 'playback/models.dart';
+import 'playback/artwork.dart';
 
 const _panelFade = Duration(milliseconds: 260);
 const _hideDelay = Duration(milliseconds: 350);
@@ -205,13 +206,20 @@ class NowPlayingPanel extends StatefulWidget {
     this.onToggleLike,
     this.error,
     this.canControl = true,
+    this.canSetVolume = true,
+    this.controlHint = 'Playback controls require Spotify Premium.',
+    this.onSearch,
     this.onOpenSettings,
+    this.onOpenDevices,
   });
 
   /// False on Spotify Free: play/pause/seek/volume/skip are greyed out
   /// (Spotify only allows them for Premium accounts).
-  final bool canControl;
+  final bool canControl, canSetVolume;
+  final String controlHint;
+  final VoidCallback? onSearch;
   final VoidCallback? onOpenSettings;
+  final VoidCallback? onOpenDevices;
 
   /// Whether the current song is in Liked Songs (null while unknown).
   final bool? liked;
@@ -416,6 +424,11 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
           children: [
             const Text('Nothing playing',
                 style: TextStyle(color: Colors.white54)),
+            if (widget.onOpenDevices != null)
+              SoftTextButton(
+                  label: 'Devices / Rooms',
+                  icon: Icons.speaker_group_outlined,
+                  onTap: widget.onOpenDevices),
             if (widget.onOpenSettings != null) ...[
               const SizedBox(height: 12),
               SoftIconButton(
@@ -454,8 +467,10 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
                         borderRadius: BorderRadius.circular(14),
                         child: now.coverUrl == null
                             ? const ColoredBox(color: Colors.white10)
-                            : Image.network(now.coverUrl!,
-                                fit: BoxFit.cover, gaplessPlayback: true),
+                            : Image(
+                                image: artworkProvider(now.coverUrl!),
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true),
                       ),
                     ),
                   ),
@@ -556,7 +571,7 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
                 // Volume on the left; like, full screen and settings on the right.
                 Row(
                   children: [
-                    if (settings.showVolume)
+                    if (settings.showVolume && widget.canSetVolume)
                       _VolumeControl(
                         enabled: can,
                         value: volume,
@@ -591,6 +606,11 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
                             ? Icons.fullscreen_exit_rounded
                             : Icons.fullscreen_rounded),
                       ),
+                    if (widget.onSearch != null)
+                      SoftIconButton(
+                          tooltip: 'Search Apple Music',
+                          onTap: widget.onSearch,
+                          icon: const Icon(Icons.search)),
                     if (widget.onOpenSettings != null)
                       SoftIconButton(
                         tooltip: 'Settings ($settingsShortcut)',
@@ -599,12 +619,16 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
                       ),
                   ],
                 ),
+                if (widget.onOpenDevices != null)
+                  SoftTextButton(
+                      label: 'Devices / Rooms',
+                      icon: Icons.speaker_group_outlined,
+                      onTap: widget.onOpenDevices),
                 if (!can) ...[
                   const SizedBox(height: 12),
-                  const Text(
-                      'Spotify Free: play, pause, skip, seek and volume can only '
-                      'be controlled from Spotify itself (Premium needed here).',
-                      style: TextStyle(color: Colors.white38, fontSize: 12)),
+                  Text(widget.controlHint,
+                      style:
+                          const TextStyle(color: Colors.white38, fontSize: 12)),
                 ],
                 if (widget.error != null) ...[
                   const SizedBox(height: 12),
@@ -699,6 +723,7 @@ class RightPanel extends StatefulWidget {
     required this.loading,
     required this.onSelect,
     required this.upNext,
+    this.supportsQueue = true,
     required this.recent,
     required this.onPlayUpNext,
     required this.onPlayRecent,
@@ -709,6 +734,7 @@ class RightPanel extends StatefulWidget {
   final bool loading;
   final ValueChanged<int> onSelect;
   final List<TrackSummary> upNext, recent;
+  final bool supportsQueue;
 
   /// Index into [upNext] / [recent] of the song clicked.
   final ValueChanged<int> onPlayUpNext, onPlayRecent;
@@ -738,7 +764,9 @@ class _RightPanelState extends State<RightPanel> {
     const pad = EdgeInsets.only(top: _listTop, bottom: _bottomFade);
     final shown = [
       for (final t in RightTab.values)
-        if (AppSettings.of(context).rightTabs.contains(t)) t,
+        if (AppSettings.of(context).rightTabs.contains(t) &&
+            (widget.supportsQueue || t == RightTab.lyrics))
+          t,
     ];
     if (shown.isEmpty) shown.add(RightTab.lyrics);
     final tab = shown.contains(_tab) ? _tab : shown.first;

@@ -8,23 +8,33 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 env_file="../.env.local"
-id="$(sed -n 's/^[[:space:]]*SPOTIFY_CLIENT_ID[[:space:]]*=[[:space:]]*//p' "$env_file" | tr -d '\r[:space:]')"
-if [[ -z "$id" ]]; then
-  echo "SPOTIFY_CLIENT_ID not found in $env_file" >&2
-  exit 1
+id="${SPOTIFY_CLIENT_ID:-}"
+if [[ -z "$id" && -f "$env_file" ]]; then
+  id="$(sed -n 's/^[[:space:]]*SPOTIFY_CLIENT_ID[[:space:]]*=[[:space:]]*//p' "$env_file" | tr -d '\r[:space:]')"
 fi
-
 device="macos"
-release=()
+release=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    -d) device="$2"; shift 2 ;;
+    -d)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo '-d requires a device ID' >&2
+        exit 1
+      fi
+      device="$2"; shift 2 ;;
     --release)
-      # Icon tree-shaking strips every Material icon from this app's release
-      # build (the panel buttons render blank), so ship the full icon font.
-      release=(--release --no-tree-shake-icons); shift ;;
+      release=true; shift ;;
     *) echo "unknown option: $1" >&2; exit 1 ;;
   esac
 done
 
-flutter run -d "$device" "--dart-define=SPOTIFY_CLIENT_ID=$id" "${release[@]}"
+# Keep this array nonempty for macOS's Bash 3.2 with nounset enabled.
+flutter_args=(run -d "$device")
+if [[ -n "$id" ]]; then
+  flutter_args+=("--dart-define=SPOTIFY_CLIENT_ID=$id")
+fi
+if "$release"; then
+  # `flutter run` preserves icon fonts; --no-tree-shake-icons is build-only.
+  flutter_args+=(--release)
+fi
+flutter "${flutter_args[@]}"

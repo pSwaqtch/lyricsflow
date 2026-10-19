@@ -1,7 +1,7 @@
 name: lyricsflow
-description: Lyricsflow — full-screen live synced lyrics for whatever Spotify is playing.
+description: Lyricsflow — live synced lyrics for Spotify and Apple Music.
 publish_to: none
-version: 1.0.0+1
+version: 1.1.0+20261018
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -18,6 +18,8 @@ dependencies:
   characters: ^1.4.1
   flutter_web_auth_2: ^5.1.0
   flutter_secure_storage: ^11.2.0
+  lyricsflow_musickit:
+    path: packages/lyricsflow_musickit
 
 dev_dependencies:
   flutter_launcher_icons: ^0.14.4

@@ -1,16 +1,18 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' show ClientException;
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'album_background.dart';
+import 'audio_sync/audio_sync.dart';
+import 'audio_sync/ui/devices_screen.dart';
 import 'lyrics.dart';
 import 'panels.dart';
 import 'progress_line.dart';
@@ -19,6 +21,12 @@ import 'settings.dart';
 import 'settings_screen.dart';
 import 'soft_widgets.dart';
 import 'spotify.dart';
+import 'apple_music/apple_music_client.dart';
+import 'apple_music/catalog_search.dart';
+import 'playback/models.dart' show MusicAccount;
+import 'playback/music_client.dart';
+import 'playback/provider_picker.dart';
+import 'playback/source_controller.dart';
 
 const _pollInterval = Duration(milliseconds: 1500);
 const _tickInterval = Duration(milliseconds: 50);
@@ -119,10 +127,10 @@ class LyricsflowApp extends StatelessWidget {
   }
 }
 
-enum _Phase { loading, needsLogin, running }
-
 class LyricsScreen extends StatefulWidget {
-  const LyricsScreen({super.key, required this.settings});
+  const LyricsScreen({super.key, required this.settings, this.clients});
+
+  final Map<MusicSource, MusicClient>? clients;
 
   final SettingsController settings;
 
@@ -132,8 +140,29 @@ class LyricsScreen extends StatefulWidget {
 
 class _LyricsScreenState extends State<LyricsScreen>
     with WindowListener, SingleTickerProviderStateMixin {
-  final _spotify = SpotifyClient();
-  _Phase _phase = _Phase.loading;
+  late final Map<MusicSource, MusicClient> _clients = widget.clients ??
+      {
+        MusicSource.spotify: SpotifyClient(),
+        MusicSource.appleMusic: AppleMusicClient(),
+        MusicSource.musicApp: createMusicAppClient(),
+      };
+  late final _sources = SourceController(clients: _clients, log: log);
+  late final AudioSyncBackend? _audioSync = _clients[MusicSource.spotify]
+          is SpotifyClient
+      ? AudioSyncBackend(
+          spotifyClient:
+              (_clients[MusicSource.spotify] as SpotifyClient).devices,
+          log: (event, fields) => log(jsonEncode({'event': event, ...fields})))
+      : null;
+  bool _devicesOpen = false;
+  MusicSource get _source => _sources.source;
+  MusicClient get _player => _sources.player;
+  int get _sourceEpoch => _sources.epoch;
+  bool get _changingSource => _sources.busy;
+  ConnectionPhase get _phase => _sources.phase;
+  String? get _loginError => _sources.error;
+  int _observedEpoch = -1;
+  bool _catalogOpen = false;
   NowPlaying? _now;
   String? _trackId;
   List<LyricsOption> _options = const [];
@@ -141,15 +170,13 @@ class _LyricsScreenState extends State<LyricsScreen>
   bool _loadingLyrics = false;
   List<LyricLine> _lines = const [];
   int _index = -1;
-  bool _polling = false;
+  int? _pollingEpoch;
   String? _controlError;
   List<TrackSummary> _upNext = const [], _recent = const [];
   bool? _liked; // current song in Liked Songs? null while unknown
-  SpotifyProfile? _profile;
+  MusicAccount? _profile;
   bool _settingsOpen = false;
 
-  /// After an explicit log out, the next login lets the user pick an account.
-  bool _chooseAccount = false;
   Timer? _pollTimer, _tickTimer, _errorTimer;
 
   Settings get _s => widget.settings.value;
@@ -193,23 +220,73 @@ class _LyricsScreenState extends State<LyricsScreen>
         if (mounted) setState(() => _fullScreen = fs);
       });
     }
-    if (clientId.isEmpty) return;
-    _spotify.restore().then(
-      (ok) => ok ? _start() : _setPhase(_Phase.needsLogin),
-      onError: (Object e) {
-        log('restore failed: $e');
-        _setPhase(_Phase.needsLogin);
-      },
-    );
+    _sources.addListener(_onSourceState);
+    unawaited(_initializeAudioSync());
+    _sources.restore();
   }
 
-  void _setPhase(_Phase p) => mounted ? setState(() => _phase = p) : null;
-
-  void _start() {
-    _setPhase(_Phase.running);
-    _loadProfile();
-    _startTimers();
+  Future<void> _initializeAudioSync() async {
+    try {
+      await _audioSync?.initialize();
+    } on Exception catch (error) {
+      // The backend retains this failure for the Devices screen and allows reconfiguration.
+      log(jsonEncode({
+        'event': 'audio_sync.initialize_failed',
+        'type': error.runtimeType.toString()
+      }));
+    }
   }
+
+  Future<void> _openDevices() async {
+    final backend = _audioSync;
+    if (_devicesOpen || backend == null) return;
+    _closeSettings();
+    _devicesOpen = true;
+    try {
+      await showDialog<void>(
+          context: context,
+          builder: (_) => DevicesScreen(backend: backend, sources: _sources));
+    } finally {
+      _devicesOpen = false;
+      if (mounted && _phase == ConnectionPhase.running) unawaited(_poll());
+    }
+  }
+
+  void _onSourceState() {
+    if (!mounted) return;
+    final changed = _observedEpoch != _sourceEpoch;
+    if (changed) {
+      _observedEpoch = _sourceEpoch;
+      _pollTimer?.cancel();
+      _tickTimer?.cancel();
+      _errorTimer?.cancel();
+      _pollTimer = _tickTimer = null;
+      _now = null;
+      _trackId = null;
+      _options = const [];
+      _lines = const [];
+      _selected = 0;
+      _index = -1;
+      _profile = null;
+      _liked = null;
+      _upNext = _recent = const [];
+      _controlError = null;
+      _loadingLyrics = false;
+    }
+    if (_phase == ConnectionPhase.running && _pollTimer == null) {
+      _loadProfile();
+      _startTimers();
+    }
+    if (_sources.error != null && _phase == ConnectionPhase.running) {
+      _controlError = _sources.error;
+    }
+    setState(() {});
+  }
+
+  Future<void> _changeSource(MusicSource source) => _sources.select(source);
+  Future<void> _login() => _sources.login();
+  Future<void> _logout({bool switchAccount = false}) =>
+      _sources.logout(switchAccount: switchAccount);
 
   void _startTimers() {
     _poll();
@@ -223,7 +300,7 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   late final AppLifecycleListener _lifecycle;
 
-  /// Nothing is visible: stop polling Spotify and ticking the lyrics, so a
+  /// Nothing is visible: stop polling the music provider and ticking the lyrics, so a
   /// backgrounded phone app uses no network or battery.
   void _onHidden() {
     _pollTimer?.cancel();
@@ -234,71 +311,25 @@ class _LyricsScreenState extends State<LyricsScreen>
   /// Visible again: refresh at once and resume. Android drops immersive mode
   /// and the keep-awake flag with the window, so re-apply them.
   void _onShown() {
-    if (_phase == _Phase.running && _pollTimer == null) _startTimers();
+    if (_phase == ConnectionPhase.running && _pollTimer == null) _startTimers();
     if (!_isDesktop) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
     if (_s.keepAwake) unawaited(WakelockPlus.enable());
   }
 
-  /// Why the last login attempt failed, shown under the Connect button.
-  String? _loginError;
-
-  Future<void> _login({bool? chooseAccount}) async {
-    if (_loginError != null) setState(() => _loginError = null);
-    try {
-      await _spotify.login(chooseAccount: chooseAccount ?? _chooseAccount);
-      _chooseAccount = false;
-      _start();
-    } on LoginCancelledException {
-      // Replaced by a newer login attempt (or logged out); nothing to do.
-    } catch (e) {
-      log('login failed: $e');
-      if (!mounted) return;
-      setState(() {
-        _phase = _Phase.needsLogin;
-        _loginError = switch (e) {
-          SpotifyAuthException() => 'Spotify login failed: ${e.message}',
-          SocketException() || ClientException() =>
-            'Could not reach Spotify. Check the connection and try again.',
-          _ => 'Login failed: $e',
-        };
-      });
-    }
-  }
-
   Future<void> _loadProfile() async {
+    final epoch = _sourceEpoch, player = _player;
     try {
-      final p = await _spotify.profile();
-      if (mounted && _phase == _Phase.running) setState(() => _profile = p);
+      final p = await player.profile();
+      if (mounted &&
+          epoch == _sourceEpoch &&
+          _phase == ConnectionPhase.running) {
+        setState(() => _profile = p);
+      }
     } catch (e) {
       log('profile failed: $e');
     }
-  }
-
-  /// Stops polling and forgets the account and everything loaded for it.
-  /// Lyrics-version choices are keyed by track, so they are kept.
-  Future<void> _logout({bool switchAccount = false}) async {
-    _pollTimer?.cancel();
-    _tickTimer?.cancel();
-    _pollTimer = _tickTimer = null;
-    await _spotify.logout();
-    if (!mounted) return;
-    setState(() {
-      _phase = _Phase.needsLogin;
-      _now = null;
-      _trackId = null;
-      _options = const [];
-      _selected = 0;
-      _lines = const [];
-      _index = -1;
-      _upNext = _recent = const [];
-      _liked = null;
-      _profile = null;
-      _controlError = null;
-      _chooseAccount = true;
-    });
-    if (switchAccount) await _login(chooseAccount: true);
   }
 
   void _openSettings() {
@@ -310,12 +341,19 @@ class _LyricsScreenState extends State<LyricsScreen>
   }
 
   Future<void> _poll() async {
-    if (_polling) return;
-    _polling = true;
+    if (_pollingEpoch == _sourceEpoch || _phase != ConnectionPhase.running) {
+      return;
+    }
+    final player = _player, epoch = _sourceEpoch;
+    _pollingEpoch = epoch;
     try {
-      final now = await _spotify.nowPlaying();
+      final now = await player.nowPlaying();
       // Logged out while the request was in flight: drop the result.
-      if (!mounted || _phase != _Phase.running) return;
+      if (!mounted ||
+          epoch != _sourceEpoch ||
+          _phase != ConnectionPhase.running) {
+        return;
+      }
       _now = now;
       if (now?.id != _trackId) {
         _trackId = now?.id;
@@ -331,21 +369,22 @@ class _LyricsScreenState extends State<LyricsScreen>
       } else {
         setState(() {}); // refresh play state / panel info
       }
-    } on SpotifyAuthException catch (e) {
+    } on MusicAuthException catch (e) {
+      if (!mounted || epoch != _sourceEpoch) return;
       log('auth error: $e');
-      await _logout();
-      _chooseAccount = false; // expired, not a deliberate log out
+      await _sources.logout(expired: true, reason: e.message);
     } catch (e) {
       // Network hiccup: keep the last known state and try again next poll.
       log('poll failed: $e');
     } finally {
-      _polling = false;
+      if (_pollingEpoch == epoch) _pollingEpoch = null;
     }
   }
 
   static String _choiceKey(String trackId) => 'lyrics_choice_$trackId';
 
   Future<void> _loadLyrics(NowPlaying track) async {
+    final epoch = _sourceEpoch;
     setState(() => _loadingLyrics = true);
     final options = await fetchLyricsOptions(
       title: track.title,
@@ -354,12 +393,13 @@ class _LyricsScreenState extends State<LyricsScreen>
       durationMs: track.durationMs,
       preferNativeScript: _s.preferNativeScript,
     );
-    if (!mounted || _trackId != track.id) return;
+    if (!mounted || epoch != _sourceEpoch || _trackId != track.id) return;
 
     // Reuse the version picked last time for this track, if still available.
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getInt(_choiceKey(track.id));
     final i = options.indexWhere((o) => o.id == saved);
+    if (!mounted || epoch != _sourceEpoch || _trackId != track.id) return;
 
     setState(() {
       _loadingLyrics = false;
@@ -379,31 +419,38 @@ class _LyricsScreenState extends State<LyricsScreen>
   }
 
   Future<void> _selectVersion(int i) async {
+    if (i < 0 || i >= _options.length) return;
     _showVersion(i);
-    final id = _trackId;
+    final id = _trackId, choice = _options[i].id;
     if (id == null) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_choiceKey(id), _options[i].id);
+    await prefs.setInt(_choiceKey(id), choice);
   }
 
   // --- playback controls ---
 
   Future<void> _control(Future<void> Function() action) async {
+    if (_changingSource || _phase != ConnectionPhase.running) return;
+    final epoch = _sourceEpoch;
     try {
       await action();
+      if (!mounted || epoch != _sourceEpoch) return;
       if (_controlError != null) setState(() => _controlError = null);
     } catch (e) {
       log('control failed: $e');
+      if (!mounted || epoch != _sourceEpoch) return;
       _errorTimer?.cancel();
-      setState(() => _controlError = e is SpotifyControlException
+      setState(() => _controlError = e is MusicControlException
           ? e.message
-          : 'Could not reach Spotify.');
+          : 'Could not reach ${_source.serviceName}.');
       _errorTimer = Timer(const Duration(seconds: 6), () {
         if (mounted) setState(() => _controlError = null);
       });
     }
     // Spotify takes a moment to apply commands; refresh soon after.
-    Timer(const Duration(milliseconds: 350), _poll);
+    Timer(const Duration(milliseconds: 350), () {
+      if (mounted && epoch == _sourceEpoch) _poll();
+    });
   }
 
   /// Playback commands need Premium; on a known Free account say so instead
@@ -412,22 +459,32 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   Future<void> _playback(Future<void> Function() action) => _canControl
       ? _control(action)
-      : _control(() async => throw SpotifyControlException(
-          'Playback control needs Spotify Premium.'));
+      : _control(() async => throw MusicControlException(_source ==
+              MusicSource.spotify
+          ? 'Playback control needs Spotify Premium.'
+          : 'An Apple Music subscription is required for catalog playback.'));
 
   void _playPause() => _playback(
-      () => (_now?.isPlaying ?? false) ? _spotify.pause() : _spotify.play());
-  void _next() => _playback(_spotify.next);
-  void _previous() => _playback(_spotify.previous);
-  void _seek(int ms) => _playback(() => _spotify.seek(ms));
-  void _setVolume(int percent) => _playback(() => _spotify.setVolume(percent));
+      () => (_now?.isPlaying ?? false) ? _player.pause() : _player.play());
+  void _next() => _playback(_player.next);
+  void _previous() => _playback(_player.previous);
+  void _seek(int ms) => _playback(() => _player.seek(ms));
+  void _setVolume(int percent) {
+    final player = _player;
+    if (player is VolumeClient) {
+      _playback(() => (player as VolumeClient).setVolume(percent));
+    }
+  }
 
   Future<void> _loadLiked(String? trackId) async {
     setState(() => _liked = null);
-    if (trackId == null) return;
+    final player = _player, epoch = _sourceEpoch;
+    if (trackId == null || player is! FavoritesClient) return;
     try {
-      final liked = await _spotify.isLiked(trackId);
-      if (mounted && _trackId == trackId) setState(() => _liked = liked);
+      final liked = await (player as FavoritesClient).isLiked(trackId);
+      if (mounted && epoch == _sourceEpoch && _trackId == trackId) {
+        setState(() => _liked = liked);
+      }
     } catch (e) {
       log('liked check failed: $e');
     }
@@ -437,16 +494,17 @@ class _LyricsScreenState extends State<LyricsScreen>
   /// puts it back if Spotify refuses.
   Future<void> _toggleLike() async {
     final id = _trackId, was = _liked;
-    if (id == null || was == null) return;
+    final player = _player, epoch = _sourceEpoch;
+    if (id == null || was == null || player is! FavoritesClient) return;
     setState(() => _liked = !was);
     try {
-      await _spotify.setLiked(id, !was);
+      await (player as FavoritesClient).setLiked(id, !was);
     } catch (e) {
       log('like failed: $e');
-      if (mounted && _trackId == id) {
+      if (mounted && epoch == _sourceEpoch && _trackId == id) {
         setState(() {
           _liked = was;
-          _controlError = e is SpotifyControlException
+          _controlError = e is MusicControlException
               ? e.message
               : 'Could not update Liked Songs.';
         });
@@ -457,10 +515,13 @@ class _LyricsScreenState extends State<LyricsScreen>
   /// Refreshes "Up next" and "Recently played" (on track change and whenever
   /// the left panel opens).
   Future<void> _loadQueue() async {
+    final player = _player, epoch = _sourceEpoch;
+    if (player is! QueueClient) return;
+    final queue = player as QueueClient;
     try {
       final results =
-          await Future.wait([_spotify.queue(), _spotify.recentlyPlayed()]);
-      if (!mounted) return;
+          await Future.wait([queue.queue(), queue.recentlyPlayed()]);
+      if (!mounted || epoch != _sourceEpoch) return;
       setState(() {
         _upNext = results[0];
         _recent = results[1];
@@ -487,7 +548,9 @@ class _LyricsScreenState extends State<LyricsScreen>
   late bool _fullScreen = _isDesktop && _s.startFullScreen;
 
   bool _onKey(KeyEvent e) {
-    if (e is! KeyDownEvent) return false;
+    if (e is! KeyDownEvent || _catalogOpen || _devicesOpen || _changingSource) {
+      return false;
+    }
     final key = e.logicalKey;
     final kb = HardwareKeyboard.instance;
     // Ctrl+, (Cmd+, on macOS) always toggles settings, even with shortcuts
@@ -785,17 +848,29 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   /// Queue songs can't be jumped to directly; skip forward to reach one,
   /// which keeps the rest of the queue intact.
-  void _playUpNext(int i) => _playFromList(() => _spotify.skip(i + 1));
+  void _playUpNext(int i) {
+    final player = _player;
+    if (player is QueueClient) {
+      _playFromList(() => (player as QueueClient).skip(i + 1));
+    }
+  }
 
   void _playRecent(int i) {
     final t = _recent[i];
-    _playFromList(() => _spotify.playTrack(t.uri, contextUri: t.contextUri));
+    final player = _player;
+    if (player is QueueClient) {
+      _playFromList(() =>
+          (player as QueueClient).playTrack(t.uri, contextUri: t.contextUri));
+    }
   }
 
   Future<void> _playFromList(Future<void> Function() action) async {
+    final epoch = _sourceEpoch;
     await _playback(action);
     // Spotify updates the queue / history shortly after the change.
-    Timer(const Duration(milliseconds: 900), _loadQueue);
+    Timer(const Duration(milliseconds: 900), () {
+      if (mounted && epoch == _sourceEpoch) _loadQueue();
+    });
   }
 
   @override
@@ -808,6 +883,9 @@ class _LyricsScreenState extends State<LyricsScreen>
     _lifecycle.dispose();
     HardwareKeyboard.instance.removeHandler(_onKey);
     if (_isDesktop) windowManager.removeListener(this);
+    _sources.removeListener(_onSourceState);
+    _audioSync?.dispose();
+    _sources.dispose();
     _zoom.dispose();
     super.dispose();
   }
@@ -847,13 +925,13 @@ class _LyricsScreenState extends State<LyricsScreen>
                 ],
               ),
             ),
-            if (_phase == _Phase.running && _now != null)
+            if (_phase == ConnectionPhase.running && _now != null)
               ProgressLine(
                 position: () => _now?.positionMs ?? 0,
                 durationMs: _now!.durationMs,
                 playing: _now!.isPlaying,
               ),
-            if (_phase == _Phase.running && s.leftPanel)
+            if (_phase == ConnectionPhase.running && s.leftPanel)
               EdgePanel(
                 key: _leftPanel,
                 left: true,
@@ -870,13 +948,19 @@ class _LyricsScreenState extends State<LyricsScreen>
                   isFullScreen: _fullScreen,
                   onToggleFullScreen: _isDesktop ? _toggleFullScreen : null,
                   liked: _liked,
-                  onToggleLike: _toggleLike,
+                  onToggleLike: _player is FavoritesClient ? _toggleLike : null,
+                  canSetVolume: _player is VolumeClient,
+                  controlHint: _source == MusicSource.spotify
+                      ? 'Playback controls require Spotify Premium.'
+                      : 'An Apple Music subscription is required for catalog playback.',
+                  onSearch: _player is SearchClient ? _openCatalog : null,
                   error: _controlError,
                   canControl: _canControl,
                   onOpenSettings: _openSettings,
+                  onOpenDevices: _audioSync == null ? null : _openDevices,
                 ),
               ),
-            if (_phase == _Phase.running && s.rightPanel)
+            if (_phase == ConnectionPhase.running && s.rightPanel)
               EdgePanel(
                 key: _rightPanel,
                 left: false,
@@ -885,6 +969,7 @@ class _LyricsScreenState extends State<LyricsScreen>
                 onOpen: _loadQueue,
                 verticalPadding: 0, // lists run the full height
                 child: RightPanel(
+                  supportsQueue: _player is QueueClient,
                   options: _options,
                   selected: _selected,
                   loading: _loadingLyrics,
@@ -907,9 +992,20 @@ class _LyricsScreenState extends State<LyricsScreen>
                         controller: widget.settings,
                         isDesktop: _isDesktop,
                         onClose: _closeSettings,
+                        onOpenDevices: _audioSync == null ? null : _openDevices,
                         account: AccountInfo(
-                          loggedIn: _phase == _Phase.running,
+                          loggedIn: _phase == ConnectionPhase.running,
                           profile: _profile,
+                          source: _source,
+                          appleMusicAvailable:
+                              _clients[MusicSource.appleMusic]?.isConfigured ??
+                                  false,
+                          changingSource: _changingSource,
+                          onSourceChanged: _changeSource,
+                          onSearch: _phase == ConnectionPhase.running &&
+                                  _player is SearchClient
+                              ? _openCatalog
+                              : null,
                           onLogin: () {
                             _closeSettings();
                             _login();
@@ -918,10 +1014,12 @@ class _LyricsScreenState extends State<LyricsScreen>
                             _closeSettings();
                             _logout();
                           },
-                          onSwitchAccount: () {
-                            _closeSettings();
-                            _logout(switchAccount: true);
-                          },
+                          onSwitchAccount: _source != MusicSource.spotify
+                              ? null
+                              : () {
+                                  _closeSettings();
+                                  _logout(switchAccount: true);
+                                },
                         ),
                       )
                     : const SizedBox.shrink(),
@@ -933,44 +1031,94 @@ class _LyricsScreenState extends State<LyricsScreen>
     );
   }
 
-  Widget _body() {
-    if (clientId.isEmpty) {
-      return const _Hint(
-          'Run with --dart-define=SPOTIFY_CLIENT_ID=<your client id>');
+  Future<void> _openCatalog() async {
+    final player = _player, epoch = _sourceEpoch;
+    if (player is! SearchClient || _catalogOpen || _changingSource) return;
+    _catalogOpen = true;
+    try {
+      await showDialog<void>(
+          context: context,
+          builder: (_) => CatalogSearch(
+                client: player as SearchClient,
+                onPlayed: () {
+                  if (mounted && epoch == _sourceEpoch) {
+                    _poll();
+                    _loadQueue();
+                  }
+                },
+              ));
+    } finally {
+      _catalogOpen = false;
     }
+  }
+
+  Widget _body() {
     switch (_phase) {
-      case _Phase.loading:
-        return const SizedBox.shrink();
-      case _Phase.needsLogin:
+      case ConnectionPhase.loading:
+        return const Center(
+            child: CircularProgressIndicator(color: Colors.white38));
+      case ConnectionPhase.needsLogin:
         return Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+            child: SingleChildScrollView(
+          child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 600),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    ProviderPicker(
+                        selected: _source,
+                        onChanged: _changeSource,
+                        appleMusicAvailable:
+                            _clients[MusicSource.appleMusic]?.isConfigured ??
+                                false,
+                        busy: _changingSource),
+                    const SizedBox(height: 24),
+                    SoftTextButton(
+                        label: _changingSource
+                            ? 'Connecting…'
+                            : 'Connect ${_source.serviceName}',
+                        icon: Icons.login_rounded,
+                        onTap: _player.isConfigured && !_changingSource
+                            ? _login
+                            : null),
+                    if (_sources.canCancelLogin)
+                      SoftTextButton(
+                          label: 'Cancel connection',
+                          icon: Icons.close,
+                          onTap: _sources.cancelLogin),
+                    if (_player.unavailableReason != null ||
+                        _loginError != null)
+                      Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Text(_loginError ?? _player.unavailableReason!,
+                              textAlign: TextAlign.center,
+                              style:
+                                  const TextStyle(color: Color(0xFFFFB4A9)))),
+                    SoftIconButton(
+                        tooltip: 'Settings ($settingsShortcut)',
+                        onTap: _openSettings,
+                        icon: const Icon(Icons.settings_rounded)),
+                    if (_audioSync != null)
+                      SoftTextButton(
+                          label: 'Devices / Rooms',
+                          icon: Icons.speaker_group_outlined,
+                          onTap: _openDevices),
+                  ]))),
+        ));
+      case ConnectionPhase.running:
+        if (_now == null) {
+          return Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(
+                'Play a song ${_source == MusicSource.appleMusic ? "here" : "in ${_source.serviceName}"}.',
+                style: const TextStyle(color: Colors.white54)),
+            if (_player is SearchClient)
               SoftTextButton(
-                label: 'Connect Spotify',
-                icon: Icons.login_rounded,
-                color: Colors.white70,
-                onTap: _login,
-              ),
-              if (_loginError != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 6, 24, 0),
-                  child: Text(_loginError!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                          color: Color(0xFFFFB4A9), fontSize: 13)),
-                ),
-              const SizedBox(height: 10),
-              SoftIconButton(
-                tooltip: 'Settings ($settingsShortcut)',
-                onTap: _openSettings,
-                icon: const Icon(Icons.settings_rounded),
-              ),
-            ],
-          ),
-        );
-      case _Phase.running:
-        if (_now == null) return const SizedBox.shrink();
+                  label: 'Search Apple Music',
+                  icon: Icons.search,
+                  onTap: _openCatalog),
+          ]));
+        }
         if (_lines.isEmpty) return const _Hint('•  •  •');
         return LyricsView(
           lines: _lines,

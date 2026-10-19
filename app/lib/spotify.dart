@@ -1,3 +1,6 @@
+/// Owns Spotify's PKCE session and authorized playback capabilities.
+library;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -10,6 +13,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'token_store.dart';
+import 'playback/models.dart';
+import 'playback/music_client.dart';
+import 'playback/spotify_device_api.dart';
+
+export 'playback/models.dart' show NowPlaying, TrackSummary;
 
 /// Pass with: flutter run --dart-define=SPOTIFY_CLIENT_ID=xxxx
 const clientId = String.fromEnvironment('SPOTIFY_CLIENT_ID');
@@ -31,62 +39,32 @@ const _scopes = 'user-read-currently-playing user-read-playback-state '
     'user-library-read user-library-modify '
     'user-read-email user-read-private';
 const _scopesKey = 'spotify_scopes';
+const _tokenRequestTimeout = Duration(seconds: 10);
+const _tokenExpiryMarginSeconds = 60;
 
-class SpotifyAuthException implements Exception {
-  SpotifyAuthException(this.message);
-  final String message;
+class SpotifyAuthException extends MusicAuthException {
+  SpotifyAuthException(super.message);
   @override
   String toString() => 'SpotifyAuthException: $message';
 }
 
 /// A login replaced by a newer one (or by logging out) before it finished.
-class LoginCancelledException implements Exception {
+class LoginCancelledException extends MusicLoginCancelledException {
   @override
   String toString() => 'login cancelled';
 }
 
 /// A playback command (play/pause/skip/seek) that Spotify refused.
-class SpotifyControlException implements Exception {
-  SpotifyControlException(this.message);
-  final String message;
+class SpotifyControlException extends MusicControlException {
+  SpotifyControlException(super.message);
   @override
   String toString() => message;
-}
-
-class NowPlaying {
-  NowPlaying({
-    required this.id,
-    required this.title,
-    required this.artist,
-    required this.album,
-    required this.durationMs,
-    required this.progressMs,
-    required this.isPlaying,
-    this.artUrl,
-    this.coverUrl,
-    this.volumePercent,
-  }) : _clock = Stopwatch()..start();
-
-  /// Active device volume (0-100), or null if the device can't report it.
-  final int? volumePercent;
-
-  final String id, title, artist, album;
-
-  /// Mid-size art for the blurred background; full-size [coverUrl] for display.
-  final String? artUrl, coverUrl;
-  final int durationMs, progressMs;
-  final bool isPlaying;
-  final Stopwatch _clock;
-
-  /// Playback position now, extrapolated from the last poll.
-  int get positionMs =>
-      isPlaying ? progressMs + _clock.elapsedMilliseconds : progressMs;
 }
 
 /// The signed-in user (`GET /v1/me`). Every field is optional: Development
 /// Mode apps may get fewer fields since Spotify's Feb 2026 Web API changes,
 /// and the UI hides whatever is missing.
-class SpotifyProfile {
+class SpotifyProfile implements MusicAccount {
   SpotifyProfile.fromJson(Map<String, dynamic> j)
       : id = j['id'] as String?,
         displayName = j['display_name'] as String?,
@@ -97,18 +75,24 @@ class SpotifyProfile {
         profileUrl = (j['external_urls'] as Map?)?['spotify'] as String?,
         imageUrl = _largestImage(j['images']);
 
-  final String? id, displayName, email, country, profileUrl, imageUrl;
+  final String? id, displayName;
+  @override
+  final String? email, country, profileUrl, imageUrl;
 
   /// "premium", "free" or "open"; null if Spotify didn't say.
   final String? product;
+  @override
   final int? followers;
 
+  @override
   String get name => displayName ?? id ?? 'Spotify user';
 
   /// Playback control (play/pause/seek/volume/skip) needs Premium. Unknown
   /// plan counts as allowed: Spotify itself reports the error then.
+  @override
   bool get canControlPlayback => product == null || product == 'premium';
 
+  @override
   String? get planLabel => switch (product) {
         'premium' => 'Premium',
         null => null,
@@ -122,59 +106,65 @@ class SpotifyProfile {
   }
 }
 
-/// A track as listed in the queue or play history.
-class TrackSummary {
-  TrackSummary.fromJson(Map<String, dynamic> t, {this.contextUri})
-      : uri = t['uri'] as String? ?? '',
-        title = t['name'] as String? ?? '',
-        artist = ((t['artists'] as List?) ?? const [])
-            .whereType<Map<String, dynamic>>()
-            .map((a) => a['name'] as String? ?? '')
-            .join(', '),
-        imageUrl = _smallestImage(t),
-        durationMs = t['duration_ms'] as int? ?? 0;
-
-  final String uri, title, artist;
-  final String? imageUrl;
-  final int durationMs;
-
-  /// Album/playlist it was played from (recently played only), so playing it
-  /// again continues through that list instead of stopping after one song.
-  final String? contextUri;
-
-  /// Smallest album image (Spotify lists it last); plenty for a thumbnail.
-  static String? _smallestImage(Map<String, dynamic> t) {
-    final imgs = ((t['album'] as Map?)?['images'] as List?) ?? const [];
-    return imgs.isEmpty ? null : (imgs.last as Map)['url'] as String?;
-  }
-}
-
 /// Spotify Web API client using Authorization Code + PKCE with a loopback
 /// redirect, so no client secret is needed.
-class SpotifyClient {
+class SpotifyClient
+    implements
+        MusicClient,
+        QueueClient,
+        FavoritesClient,
+        VolumeClient,
+        CancelableConnection {
+  @override
+  MusicSource get source => MusicSource.spotify;
+  @override
+  bool get isConfigured => clientId.isNotEmpty;
+  @override
+  String? get unavailableReason => isConfigured
+      ? null
+      : 'Set SPOTIFY_CLIENT_ID in .env.local or pass --dart-define=SPOTIFY_CLIENT_ID=<id>.';
   SpotifyClient({TokenStore? tokens}) : _tokens = tokens ?? TokenStore();
 
   /// Refresh token persistence (OS secure store).
   final TokenStore _tokens;
+  int _accountRevision = 0;
+  Future<String>? _refreshingToken;
+  Future<void>? _tokenWrite;
+
+  /// Shares the existing PKCE session; device management never owns credentials.
+  late final devices = SpotifyDeviceApi(
+      accessToken: _token, sessionRevision: () => _accountRevision);
   String? _access, _refresh;
   DateTime _expiry = DateTime(0);
 
   /// Restores the saved login. Returns false (forcing a fresh login) when none
   /// is saved or it was granted for an older set of scopes.
+  @override
   Future<bool> restore() async {
+    final revision = _accountRevision;
     final prefs = await SharedPreferences.getInstance();
     if (prefs.getString(_scopesKey) != _scopes) return false;
-    _refresh = await _tokens.read();
+    final refresh = await _tokens.read();
+    if (revision != _accountRevision) throw LoginCancelledException();
+    _refresh = refresh;
     return _refresh != null;
   }
 
+  @override
   Future<void> logout() async {
-    await _cancelLogin();
+    _accountRevision++;
     _access = _refresh = null;
+    _refreshingToken = null;
     _expiry = DateTime(0);
-    await _tokens.delete();
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_scopesKey);
+    await _cancelLogin();
+    try {
+      // Finish an already-started secure-store write before deleting the session.
+      await _tokenWrite;
+    } finally {
+      await _tokens.delete();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_scopesKey);
+    }
   }
 
   /// Loopback server of a login still waiting for the browser.
@@ -187,12 +177,23 @@ class SpotifyClient {
     await s?.close(force: true);
   }
 
+  @override
+  bool get canCancelLogin => !_appLinkLogin;
+
+  @override
+  Future<void> cancelLogin() => _cancelLogin();
+
   /// Runs the PKCE login in the browser. [chooseAccount] makes Spotify ask
   /// which account to use instead of silently reusing the browser session
   /// (for "switch account" / after logging out). Starting a new login
   /// cancels one that is still waiting.
+  @override
   Future<void> login({bool chooseAccount = false}) async {
+    _accountRevision++;
+    _access = _refresh = null;
+    _refreshingToken = null;
     await _cancelLogin();
+    await _tokenWrite;
     final verifier = _randomString(64);
     final challenge =
         base64UrlEncode(sha256.convert(utf8.encode(verifier)).bytes)
@@ -293,40 +294,64 @@ class SpotifyClient {
   }
 
   /// The signed-in user's profile.
+  @override
   Future<SpotifyProfile?> profile() async {
     final j = await _getJson('/v1/me');
     return j == null ? null : SpotifyProfile.fromJson(j);
   }
 
   Future<void> _tokenRequest(Map<String, String> body) async {
+    final revision = _accountRevision;
     final res = await http.post(
       Uri.https('accounts.spotify.com', '/api/token'),
       body: {...body, 'client_id': clientId},
-    );
+    ).timeout(_tokenRequestTimeout);
+    if (revision != _accountRevision) throw LoginCancelledException();
     if (res.statusCode != 200) {
-      throw SpotifyAuthException('token ${res.statusCode}: ${res.body}');
+      throw SpotifyAuthException(
+          'Spotify token request failed (HTTP ${res.statusCode}).');
     }
     final j = jsonDecode(res.body) as Map<String, dynamic>;
-    _access = j['access_token'] as String;
-    _expiry =
-        DateTime.now().add(Duration(seconds: (j['expires_in'] as int) - 60));
+    final access = j['access_token'] as String;
+    final expiry = DateTime.now().add(Duration(
+        seconds: (j['expires_in'] as int) - _tokenExpiryMarginSeconds));
     final refresh = j['refresh_token'] as String?;
     if (refresh != null) {
-      _refresh = refresh;
-      await _tokens.write(refresh);
+      final write = _tokens.write(refresh);
+      _tokenWrite = write;
+      try {
+        await write;
+      } finally {
+        if (identical(_tokenWrite, write)) _tokenWrite = null;
+      }
     }
+    if (revision != _accountRevision) throw LoginCancelledException();
+    _access = access;
+    _expiry = expiry;
+    if (refresh != null) _refresh = refresh;
   }
 
   Future<String> _token() async {
-    if (_access == null || DateTime.now().isAfter(_expiry)) {
-      if (_refresh == null) throw SpotifyAuthException('not logged in');
+    if (_access != null && DateTime.now().isBefore(_expiry)) return _access!;
+    if (_refresh == null) throw SpotifyAuthException('not logged in');
+    if (_refreshingToken != null) return _refreshingToken!;
+    final revision = _accountRevision;
+    final operation = (() async {
       await _tokenRequest(
           {'grant_type': 'refresh_token', 'refresh_token': _refresh!});
+      if (revision != _accountRevision) throw LoginCancelledException();
+      return _access!;
+    })();
+    _refreshingToken = operation;
+    try {
+      return await operation;
+    } finally {
+      if (identical(_refreshingToken, operation)) _refreshingToken = null;
     }
-    return _access!;
   }
 
   /// Returns the current track, or null when nothing (or a non-track) is playing.
+  @override
   Future<NowPlaying?> nowPlaying() async {
     final sent = Stopwatch()..start();
     // /me/player = currently-playing plus the device (for volume).
@@ -376,12 +401,18 @@ class SpotifyClient {
 
   // --- playback control (Spotify Premium only) ---
 
+  @override
   Future<void> play() => _command('PUT', '/v1/me/player/play');
+  @override
   Future<void> pause() => _command('PUT', '/v1/me/player/pause');
+  @override
   Future<void> next() => _command('POST', '/v1/me/player/next');
+  @override
   Future<void> previous() => _command('POST', '/v1/me/player/previous');
+  @override
   Future<void> seek(int positionMs) => _command(
       'PUT', '/v1/me/player/seek', {'position_ms': '${max(0, positionMs)}'});
+  @override
   Future<void> setVolume(int percent) => _command('PUT', '/v1/me/player/volume',
       {'volume_percent': '${percent.clamp(0, 100)}'});
 
@@ -393,6 +424,7 @@ class SpotifyClient {
       id.startsWith('spotify:') ? id : 'spotify:track:$id';
 
   /// Whether [trackId] is in the user's Liked Songs (null if unknown).
+  @override
   Future<bool?> isLiked(String trackId) async {
     final res = await http.get(
       Uri.https('api.spotify.com', '/v1/me/library/contains',
@@ -407,12 +439,14 @@ class SpotifyClient {
   }
 
   /// Adds [trackId] to Liked Songs, or removes it when [liked] is false.
+  @override
   Future<void> setLiked(String trackId, bool liked) => _command(
       liked ? 'PUT' : 'DELETE', '/v1/me/library', {'uris': _trackUri(trackId)});
 
   // --- queue & history ---
 
   /// Tracks queued to play next (Spotify returns up to ~20).
+  @override
   Future<List<TrackSummary>> queue() async {
     final j = await _getJson('/v1/me/player/queue');
     return [
@@ -423,6 +457,7 @@ class SpotifyClient {
   }
 
   /// Recently played tracks, most recent first.
+  @override
   Future<List<TrackSummary>> recentlyPlayed({int limit = 15}) async {
     final j =
         await _getJson('/v1/me/player/recently-played', {'limit': '$limit'});
@@ -445,6 +480,7 @@ class SpotifyClient {
 
   /// Plays [trackUri], inside [contextUri] (album/playlist) when given so
   /// playback carries on through it.
+  @override
   Future<void> playTrack(String trackUri, {String? contextUri}) =>
       _command('PUT', '/v1/me/player/play', null, {
         if (contextUri != null) ...{
@@ -456,6 +492,7 @@ class SpotifyClient {
 
   /// Skips forward [count] tracks: the API can't jump into the middle of the
   /// queue, so this is how a queued song is reached without losing the rest.
+  @override
   Future<void> skip(int count) async {
     for (var i = 0; i < count; i++) {
       await next();

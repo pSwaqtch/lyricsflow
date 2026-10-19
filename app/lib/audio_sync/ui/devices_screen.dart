@@ -1,0 +1,180 @@
+/// Provides a responsive Devices / Rooms dialog backed by the app-owned connection.
+library;
+
+import 'dart:async';
+import 'package:flutter/material.dart';
+import '../../playback/source_controller.dart';
+import '../audio_sync.dart';
+import 'devices_controller.dart';
+import 'receiver_controls.dart';
+import 'room_controls.dart';
+import 'section_widgets.dart';
+import 'server_section.dart';
+import 'spotify_devices.dart';
+
+class DevicesScreen extends StatefulWidget {
+  const DevicesScreen(
+      {super.key, required this.backend, required this.sources});
+  final AudioSyncBackend backend;
+  final SourceController sources;
+
+  @override
+  State<DevicesScreen> createState() => _DevicesScreenState();
+}
+
+class _DevicesScreenState extends State<DevicesScreen>
+    with SingleTickerProviderStateMixin {
+  static const _maximumWidth = 880.0,
+      _maximumHeight = 760.0,
+      _compactWidth = 600.0;
+  late final _controller =
+      DevicesController(backend: widget.backend, sources: widget.sources);
+  late final _tabs = TabController(length: 2, vsync: this);
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+        onHide: () => _controller.setVisible(false),
+        onShow: () {
+          _controller.setVisible(true);
+          unawaited(_controller.refresh());
+        });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_controller.refresh());
+    });
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _controller.dispose();
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Theme(
+        data: theme.copyWith(
+          colorScheme: const ColorScheme.dark(
+              primary: Colors.white,
+              onPrimary: Colors.black,
+              secondary: devicesActiveColor,
+              surface: Color(0xFF141419),
+              onSurface: Colors.white,
+              error: devicesErrorColor,
+              secondaryContainer: Color(0xFF293830),
+              onSecondaryContainer: Color(0xFFD1E9DB)),
+        ),
+        child: Dialog(
+          backgroundColor: const Color(0xFF101014),
+          insetPadding: const EdgeInsets.all(16),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+                maxWidth: _maximumWidth, maxHeight: _maximumHeight),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final padding =
+                  constraints.maxWidth < _compactWidth ? 16.0 : 28.0;
+              return ListenableBuilder(
+                  listenable: _controller,
+                  builder: (context, _) {
+                    final message = _controller.message ??
+                        widget.backend.failure?.toString();
+                    return Column(children: [
+                      Padding(
+                          padding: EdgeInsets.fromLTRB(padding, 16, padding, 8),
+                          child: Row(children: [
+                            const Expanded(
+                                child: Text('Devices / Rooms',
+                                    style: TextStyle(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.w700))),
+                            IconButton(
+                                tooltip: 'Refresh devices and rooms',
+                                onPressed: _controller.busy
+                                    ? null
+                                    : _controller.refresh,
+                                icon: const Icon(Icons.refresh)),
+                            IconButton(
+                                tooltip: 'Close (Esc)',
+                                onPressed: () => Navigator.of(context).pop(),
+                                icon: const Icon(Icons.close)),
+                          ])),
+                      TabBar(
+                          controller: _tabs,
+                          dividerColor: Colors.white12,
+                          tabs: const [
+                            Tab(text: 'Rooms'),
+                            Tab(text: 'Spotify devices'),
+                          ]),
+                      SizedBox(
+                          height: 2,
+                          child: _controller.busy
+                              ? const LinearProgressIndicator()
+                              : const SizedBox.shrink()),
+                      if (message != null)
+                        ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 96),
+                            child: SingleChildScrollView(
+                                padding:
+                                    EdgeInsets.symmetric(horizontal: padding),
+                                child: DevicesNotice(message,
+                                    error: _controller.message != null
+                                        ? _controller.messageIsError
+                                        : true))),
+                      Expanded(
+                          child: Padding(
+                              padding:
+                                  EdgeInsets.symmetric(horizontal: padding),
+                              child: TabBarView(controller: _tabs, children: [
+                                _rooms(),
+                                SpotifyDevices(controller: _controller),
+                              ]))),
+                    ]);
+                  });
+            }),
+          ),
+        ));
+  }
+
+  Widget _rooms() {
+    final state = widget.backend.session.state;
+    final groups = state.snapshot?.groups ?? const <SnapcastGroup>[];
+    return CustomScrollView(slivers: [
+      SliverToBoxAdapter(child: ServerSection(controller: _controller)),
+      if (state.isFresh && groups.isEmpty)
+        const SliverToBoxAdapter(
+            child: DevicesHeading('No rooms yet',
+                detail:
+                    'Start a Snapcast speaker on your Mac, PC, or phone. It will appear here when it connects.')),
+      if (groups.isNotEmpty)
+        const SliverToBoxAdapter(
+            child: Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Text(
+                    'Speaker volume controls each receiver independently of Spotify’s source volume.',
+                    style: devicesMutedText))),
+      for (final group in groups) ...[
+        SliverToBoxAdapter(
+            child: RoomControls(
+                key: ValueKey(group.id),
+                group: group,
+                controller: _controller,
+                onPairReceiver: () => _tabs.animateTo(1))),
+        SliverList.builder(
+            itemCount: group.receivers.length,
+            itemBuilder: (_, index) => ReceiverControls(
+                key: ValueKey(group.receivers[index].id),
+                receiver: group.receivers[index],
+                controller: _controller)),
+        const SliverToBoxAdapter(child: Divider(color: Colors.white12)),
+      ],
+      const SliverToBoxAdapter(child: SizedBox(height: 24)),
+    ]);
+  }
+}

@@ -3,12 +3,15 @@
 param([string]$Device = 'windows', [switch]$Release)
 
 $envFile = Join-Path $PSScriptRoot '..\.env.local'
-$id = (Get-Content $envFile | Where-Object { $_ -match '^\s*SPOTIFY_CLIENT_ID\s*=' }) -replace '^\s*SPOTIFY_CLIENT_ID\s*=\s*', ''
-if (-not $id) { throw "SPOTIFY_CLIENT_ID not found in $envFile" }
+$id = $env:SPOTIFY_CLIENT_ID
+if (-not $id -and (Test-Path $envFile)) {
+    $id = (Get-Content $envFile | Where-Object { $_ -match '^\s*SPOTIFY_CLIENT_ID\s*=' } | Select-Object -Last 1) -replace '^\s*SPOTIFY_CLIENT_ID\s*=\s*', ''
+}
 
 Set-Location $PSScriptRoot
-$flutterArgs = @('run', '-d', $Device, "--dart-define=SPOTIFY_CLIENT_ID=$($id.Trim())")
-# Icon tree-shaking strips every Material icon from this app's release build
-# (the panel buttons render blank), so ship the full icon font.
-if ($Release) { $flutterArgs += @('--release', '--no-tree-shake-icons') }
+$flutterArgs = @('run', '-d', $Device)
+if ($id) { $flutterArgs += "--dart-define=SPOTIFY_CLIENT_ID=$($id.Trim())" }
+# `flutter run` preserves icon fonts; --no-tree-shake-icons is build-only.
+if ($Release) { $flutterArgs += '--release' }
 flutter @flutterArgs
+exit $LASTEXITCODE

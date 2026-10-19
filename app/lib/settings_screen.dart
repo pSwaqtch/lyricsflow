@@ -5,7 +5,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'settings.dart';
 import 'soft_widgets.dart';
-import 'spotify.dart';
+import 'playback/models.dart';
+import 'playback/music_client.dart';
+import 'playback/provider_picker.dart';
 
 /// Account actions and state shown in the settings' Account section.
 class AccountInfo {
@@ -15,10 +17,19 @@ class AccountInfo {
     this.onLogin,
     this.onLogout,
     this.onSwitchAccount,
+    this.source = MusicSource.spotify,
+    this.appleMusicAvailable = false,
+    this.changingSource = false,
+    this.onSourceChanged,
+    this.onSearch,
   });
 
   final bool loggedIn;
-  final SpotifyProfile? profile;
+  final MusicAccount? profile;
+  final MusicSource source;
+  final bool appleMusicAvailable, changingSource;
+  final ValueChanged<MusicSource>? onSourceChanged;
+  final VoidCallback? onSearch;
   final VoidCallback? onLogin, onLogout, onSwitchAccount;
 }
 
@@ -32,11 +43,13 @@ class SettingsScreen extends StatefulWidget {
     required this.onClose,
     this.isDesktop = true,
     this.initialSection = 0,
+    this.onOpenDevices,
   });
 
   final SettingsController controller;
   final AccountInfo account;
   final VoidCallback onClose;
+  final VoidCallback? onOpenDevices;
 
   /// Hides window-only options (full screen, window size) on mobile.
   final bool isDesktop;
@@ -54,6 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ('Panels', Icons.view_sidebar_rounded),
     ('Window', Icons.desktop_windows_rounded),
     ('Account', Icons.person_rounded),
+    ('Devices', Icons.speaker_group_outlined),
   ];
   late int _section = widget.initialSection;
 
@@ -72,6 +86,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
       2 => _background(s),
       3 => _panels(s),
       4 => _window(s),
+      6 => _Group(children: [
+          const _Header('Devices / Rooms'),
+          const Text(
+              'Connect your audio server, control speakers, and move Spotify playback.',
+              style: TextStyle(color: Colors.white60, height: 1.5)),
+          const SizedBox(height: 16),
+          SoftTextButton(
+              label: 'Open Devices / Rooms',
+              icon: Icons.speaker_group_outlined,
+              onTap: widget.onOpenDevices),
+        ]),
       _ => _AccountSection(account: widget.account),
     };
 
@@ -109,34 +134,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           fontSize: 22,
                           fontWeight: FontWeight.w800)),
                 ),
-                for (var i = 0; i < _sections.length; i++) ...[
-                  SoftHoverTile(
-                    selected: i == _section,
-                    onTap: () => setState(() => _section = i),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 11),
-                      child: Row(
-                        children: [
-                          Icon(_sections[i].$2,
-                              size: 19,
-                              color: i == _section
-                                  ? Colors.white
-                                  : Colors.white54),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Text(_sections[i].$1,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: _navStyle(i)),
-                          ),
-                        ],
+                Expanded(
+                    child: ListView(children: [
+                  for (var i = 0; i < _sections.length; i++) ...[
+                    SoftHoverTile(
+                      selected: i == _section,
+                      onTap: () => setState(() => _section = i),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 11),
+                        child: Row(
+                          children: [
+                            Icon(_sections[i].$2,
+                                size: 19,
+                                color: i == _section
+                                    ? Colors.white
+                                    : Colors.white54),
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Text(_sections[i].$1,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: _navStyle(i)),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                ],
-                const Spacer(),
+                    const SizedBox(height: 4),
+                  ],
+                ])),
                 Padding(
                   padding: const EdgeInsets.only(left: 14, bottom: 4),
                   child: Text(
@@ -641,16 +668,29 @@ class _AccountSection extends StatelessWidget {
   final AccountInfo account;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ProviderPicker(
+              selected: account.source,
+              onChanged: account.onSourceChanged,
+              appleMusicAvailable: account.appleMusicAvailable,
+              busy: account.changingSource),
+          const SizedBox(height: 24),
+          _content(context),
+        ],
+      );
+
+  Widget _content(BuildContext context) {
     final p = account.profile;
     if (!account.loggedIn) {
       return _Group(children: [
-        const _Header('Spotify account'),
+        _Header('${account.source.serviceName} account'),
         const _Hint('Not connected.'),
         Align(
           alignment: Alignment.centerLeft,
           child: SoftTextButton(
-            label: 'Connect Spotify',
+            label: 'Connect ${account.source.serviceName}',
             icon: Icons.login_rounded,
             onTap: account.onLogin,
           ),
@@ -664,7 +704,7 @@ class _AccountSection extends StatelessWidget {
     ];
 
     return _Group(children: [
-      const _Header('Spotify account'),
+      _Header('${account.source.serviceName} account'),
       Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
@@ -712,7 +752,9 @@ class _AccountSection extends StatelessWidget {
           child: Text(v,
               style: const TextStyle(color: Colors.white70, fontSize: 14)),
         ),
-      if (p != null && !p.canControlPlayback)
+      if (p != null &&
+          !p.canControlPlayback &&
+          account.source == MusicSource.spotify)
         const _Hint(
             'Spotify Free: play, pause, skip, seek and volume can only be '
             'controlled with Spotify Premium, so those buttons are greyed '
@@ -729,13 +771,21 @@ class _AccountSection extends StatelessWidget {
               onTap: () => launchUrl(Uri.parse(p!.profileUrl!),
                   mode: LaunchMode.externalApplication),
             ),
+          if (account.onSearch != null)
+            SoftTextButton(
+                label: 'Search Apple Music',
+                icon: Icons.search,
+                onTap: account.onSearch),
+          if (account.onSwitchAccount != null)
+            SoftTextButton(
+              label: 'Switch account',
+              icon: Icons.swap_horiz_rounded,
+              onTap: account.onSwitchAccount,
+            ),
           SoftTextButton(
-            label: 'Switch account',
-            icon: Icons.swap_horiz_rounded,
-            onTap: account.onSwitchAccount,
-          ),
-          SoftTextButton(
-            label: 'Log out',
+            label: account.source == MusicSource.spotify
+                ? 'Log out'
+                : 'Disconnect',
             icon: Icons.logout_rounded,
             color: const Color(0xFFFFB4A9),
             onTap: account.onLogout,

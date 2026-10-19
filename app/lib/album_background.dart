@@ -7,6 +7,7 @@ import 'dart:ui' show ImageFilter, TileMode;
 import 'package:flutter/material.dart';
 
 import 'settings.dart';
+import 'playback/artwork.dart';
 
 /// Apple Music–style living background: a few copies of the album art,
 /// heavily blurred and slowly drifting/rotating, so the cover's colours flow.
@@ -121,7 +122,7 @@ class _Blobs extends StatelessWidget {
     final diag = sqrt(size.width * size.width + size.height * size.height);
     final blur = max(size.width, size.height) * 0.06;
     // Decode small: it is blurred beyond recognition anyway.
-    final image = ResizeImage(NetworkImage(url), width: 256);
+    final image = ResizeImage(artworkProvider(url), width: 256);
 
     Widget art(double dimension) => SizedBox.square(
           dimension: dimension,

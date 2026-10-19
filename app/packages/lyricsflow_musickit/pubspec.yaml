@@ -1,0 +1,19 @@
+name: lyricsflow_musickit
+description: Native MusicKit and local Music app playback for Lyricsflow.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+  flutter: '>=3.24.0'
+dependencies:
+  flutter:
+    sdk: flutter
+flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: LyricsflowMusicKitPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: LyricsflowMusicKitPlugin
+        sharedDarwinSource: true
