@@ -13,7 +13,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'album_background.dart';
 import 'audio_sync/audio_sync.dart';
 import 'audio_sync/ui/devices_screen.dart';
-import 'lyrics.dart';
 import 'panels.dart';
 import 'progress_line.dart';
 import 'lyrics_view.dart';
@@ -23,13 +22,11 @@ import 'soft_widgets.dart';
 import 'spotify.dart';
 import 'apple_music/apple_music_client.dart';
 import 'apple_music/catalog_search.dart';
-import 'playback/models.dart' show MusicAccount;
+import 'playback/models.dart';
+import 'playback/playback_controller.dart';
 import 'playback/music_client.dart';
 import 'playback/provider_picker.dart';
 import 'playback/source_controller.dart';
-
-const _pollInterval = Duration(milliseconds: 1500);
-const _tickInterval = Duration(milliseconds: 50);
 
 final _isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
@@ -161,23 +158,16 @@ class _LyricsScreenState extends State<LyricsScreen>
   bool get _changingSource => _sources.busy;
   ConnectionPhase get _phase => _sources.phase;
   String? get _loginError => _sources.error;
-  int _observedEpoch = -1;
   bool _catalogOpen = false;
-  NowPlaying? _now;
-  String? _trackId;
-  List<LyricsOption> _options = const [];
-  int _selected = 0;
-  bool _loadingLyrics = false;
-  List<LyricLine> _lines = const [];
-  int _index = -1;
-  int? _pollingEpoch;
-  String? _controlError;
-  List<TrackSummary> _upNext = const [], _recent = const [];
-  bool? _liked; // current song in Liked Songs? null while unknown
-  MusicAccount? _profile;
   bool _settingsOpen = false;
-
-  Timer? _pollTimer, _tickTimer, _errorTimer;
+  late final _playback = PlaybackController(
+      sources: _sources,
+      settings: () => widget.settings.value,
+      log: log,
+      outputDelayMs: (deviceId) => _audioSync?.lyricDelayMs(deviceId) ?? 0);
+  NowPlaying? get _now => _playback.now;
+  MusicAccount? get _profile => _playback.profile;
+  bool get _canControl => _playback.canControl;
 
   Settings get _s => widget.settings.value;
   late Settings _applied = _s;
@@ -189,12 +179,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (s.keepAwake != old.keepAwake) {
       unawaited(s.keepAwake ? WakelockPlus.enable() : WakelockPlus.disable());
     }
-    if (s.wordTiming != old.wordTiming && _options.isNotEmpty) {
-      _showVersion(_selected);
-    }
-    if (s.preferNativeScript != old.preferNativeScript && _now != null) {
-      _loadLyrics(_now!);
-    }
+    _playback.settingsChanged(old, s);
   }
 
   @override
@@ -221,6 +206,7 @@ class _LyricsScreenState extends State<LyricsScreen>
       });
     }
     _sources.addListener(_onSourceState);
+    _playback.addListener(_onPlayback);
     unawaited(_initializeAudioSync());
     _sources.restore();
   }
@@ -248,39 +234,18 @@ class _LyricsScreenState extends State<LyricsScreen>
           builder: (_) => DevicesScreen(backend: backend, sources: _sources));
     } finally {
       _devicesOpen = false;
-      if (mounted && _phase == ConnectionPhase.running) unawaited(_poll());
+      if (mounted && _phase == ConnectionPhase.running) {
+        unawaited(_playback.poll());
+      }
     }
   }
 
   void _onSourceState() {
-    if (!mounted) return;
-    final changed = _observedEpoch != _sourceEpoch;
-    if (changed) {
-      _observedEpoch = _sourceEpoch;
-      _pollTimer?.cancel();
-      _tickTimer?.cancel();
-      _errorTimer?.cancel();
-      _pollTimer = _tickTimer = null;
-      _now = null;
-      _trackId = null;
-      _options = const [];
-      _lines = const [];
-      _selected = 0;
-      _index = -1;
-      _profile = null;
-      _liked = null;
-      _upNext = _recent = const [];
-      _controlError = null;
-      _loadingLyrics = false;
-    }
-    if (_phase == ConnectionPhase.running && _pollTimer == null) {
-      _loadProfile();
-      _startTimers();
-    }
-    if (_sources.error != null && _phase == ConnectionPhase.running) {
-      _controlError = _sources.error;
-    }
-    setState(() {});
+    if (mounted) setState(() {});
+  }
+
+  void _onPlayback() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _changeSource(MusicSource source) => _sources.select(source);
@@ -288,48 +253,20 @@ class _LyricsScreenState extends State<LyricsScreen>
   Future<void> _logout({bool switchAccount = false}) =>
       _sources.logout(switchAccount: switchAccount);
 
-  void _startTimers() {
-    _poll();
-    _pollTimer?.cancel();
-    _tickTimer?.cancel();
-    _pollTimer = Timer.periodic(_pollInterval, (_) => _poll());
-    _tickTimer = Timer.periodic(_tickInterval, (_) => _tick());
-  }
-
   // --- app hidden / shown (backgrounded on mobile, minimised on desktop) ---
 
   late final AppLifecycleListener _lifecycle;
 
-  /// Nothing is visible: stop polling the music provider and ticking the lyrics, so a
-  /// backgrounded phone app uses no network or battery.
-  void _onHidden() {
-    _pollTimer?.cancel();
-    _tickTimer?.cancel();
-    _pollTimer = _tickTimer = null;
-  }
+  void _onHidden() => _playback.setVisible(false);
 
   /// Visible again: refresh at once and resume. Android drops immersive mode
   /// and the keep-awake flag with the window, so re-apply them.
   void _onShown() {
-    if (_phase == ConnectionPhase.running && _pollTimer == null) _startTimers();
+    _playback.setVisible(true);
     if (!_isDesktop) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     }
     if (_s.keepAwake) unawaited(WakelockPlus.enable());
-  }
-
-  Future<void> _loadProfile() async {
-    final epoch = _sourceEpoch, player = _player;
-    try {
-      final p = await player.profile();
-      if (mounted &&
-          epoch == _sourceEpoch &&
-          _phase == ConnectionPhase.running) {
-        setState(() => _profile = p);
-      }
-    } catch (e) {
-      log('profile failed: $e');
-    }
   }
 
   void _openSettings() {
@@ -338,217 +275,6 @@ class _LyricsScreenState extends State<LyricsScreen>
 
   void _closeSettings() {
     if (_settingsOpen) setState(() => _settingsOpen = false);
-  }
-
-  Future<void> _poll() async {
-    if (_pollingEpoch == _sourceEpoch || _phase != ConnectionPhase.running) {
-      return;
-    }
-    final player = _player, epoch = _sourceEpoch;
-    _pollingEpoch = epoch;
-    try {
-      final now = await player.nowPlaying();
-      // Logged out while the request was in flight: drop the result.
-      if (!mounted ||
-          epoch != _sourceEpoch ||
-          _phase != ConnectionPhase.running) {
-        return;
-      }
-      _now = now;
-      if (now?.id != _trackId) {
-        _trackId = now?.id;
-        setState(() {
-          _options = const [];
-          _selected = 0;
-          _lines = const [];
-          _index = -1;
-        });
-        if (now != null) _loadLyrics(now);
-        _loadQueue();
-        _loadLiked(now?.id);
-      } else {
-        setState(() {}); // refresh play state / panel info
-      }
-    } on MusicAuthException catch (e) {
-      if (!mounted || epoch != _sourceEpoch) return;
-      log('auth error: $e');
-      await _sources.logout(expired: true, reason: e.message);
-    } catch (e) {
-      // Network hiccup: keep the last known state and try again next poll.
-      log('poll failed: $e');
-    } finally {
-      if (_pollingEpoch == epoch) _pollingEpoch = null;
-    }
-  }
-
-  static String _choiceKey(String trackId) => 'lyrics_choice_$trackId';
-
-  Future<void> _loadLyrics(NowPlaying track) async {
-    final epoch = _sourceEpoch;
-    setState(() => _loadingLyrics = true);
-    final options = await fetchLyricsOptions(
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      durationMs: track.durationMs,
-      preferNativeScript: _s.preferNativeScript,
-    );
-    if (!mounted || epoch != _sourceEpoch || _trackId != track.id) return;
-
-    // Reuse the version picked last time for this track, if still available.
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getInt(_choiceKey(track.id));
-    final i = options.indexWhere((o) => o.id == saved);
-    if (!mounted || epoch != _sourceEpoch || _trackId != track.id) return;
-
-    setState(() {
-      _loadingLyrics = false;
-      _options = options;
-    });
-    _showVersion(i < 0 ? 0 : i);
-  }
-
-  void _showVersion(int i) {
-    if (i >= _options.length) return;
-    setState(() {
-      _selected = i;
-      _lines = _options[i].linesFor(_s.wordTiming);
-      _index = -1;
-    });
-    _tick();
-  }
-
-  Future<void> _selectVersion(int i) async {
-    if (i < 0 || i >= _options.length) return;
-    _showVersion(i);
-    final id = _trackId, choice = _options[i].id;
-    if (id == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_choiceKey(id), choice);
-  }
-
-  // --- playback controls ---
-
-  Future<void> _control(Future<void> Function() action) async {
-    if (_changingSource || _phase != ConnectionPhase.running) return;
-    final epoch = _sourceEpoch;
-    try {
-      await action();
-      if (!mounted || epoch != _sourceEpoch) return;
-      if (_controlError != null) setState(() => _controlError = null);
-    } catch (e) {
-      log('control failed: $e');
-      if (!mounted || epoch != _sourceEpoch) return;
-      _errorTimer?.cancel();
-      setState(() => _controlError = e is MusicControlException
-          ? e.message
-          : 'Could not reach ${_source.serviceName}.');
-      _errorTimer = Timer(const Duration(seconds: 6), () {
-        if (mounted) setState(() => _controlError = null);
-      });
-    }
-    // Spotify takes a moment to apply commands; refresh soon after.
-    Timer(const Duration(milliseconds: 350), () {
-      if (mounted && epoch == _sourceEpoch) _poll();
-    });
-  }
-
-  /// Playback commands need Premium; on a known Free account say so instead
-  /// of sending a request Spotify will refuse.
-  bool get _canControl => _profile?.canControlPlayback ?? true;
-
-  Future<void> _playback(Future<void> Function() action) => _canControl
-      ? _control(action)
-      : _control(() async => throw MusicControlException(_source ==
-              MusicSource.spotify
-          ? 'Playback control needs Spotify Premium.'
-          : 'An Apple Music subscription is required for catalog playback.'));
-
-  void _playPause() => _playback(
-      () => (_now?.isPlaying ?? false) ? _player.pause() : _player.play());
-  void _next() => _playback(_player.next);
-  void _previous() => _playback(_player.previous);
-  void _seek(int ms) => _playback(() => _player.seek(ms));
-  void _setVolume(int percent) {
-    final player = _player;
-    if (player is VolumeClient) {
-      _playback(() => (player as VolumeClient).setVolume(percent));
-    }
-  }
-
-  Future<void> _loadLiked(String? trackId) async {
-    setState(() => _liked = null);
-    final player = _player, epoch = _sourceEpoch;
-    if (trackId == null || player is! FavoritesClient) return;
-    try {
-      final liked = await (player as FavoritesClient).isLiked(trackId);
-      if (mounted && epoch == _sourceEpoch && _trackId == trackId) {
-        setState(() => _liked = liked);
-      }
-    } catch (e) {
-      log('liked check failed: $e');
-    }
-  }
-
-  /// Flips Liked Songs for the current song: updates the heart at once and
-  /// puts it back if Spotify refuses.
-  Future<void> _toggleLike() async {
-    final id = _trackId, was = _liked;
-    final player = _player, epoch = _sourceEpoch;
-    if (id == null || was == null || player is! FavoritesClient) return;
-    setState(() => _liked = !was);
-    try {
-      await (player as FavoritesClient).setLiked(id, !was);
-    } catch (e) {
-      log('like failed: $e');
-      if (mounted && epoch == _sourceEpoch && _trackId == id) {
-        setState(() {
-          _liked = was;
-          _controlError = e is MusicControlException
-              ? e.message
-              : 'Could not update Liked Songs.';
-        });
-      }
-    }
-  }
-
-  /// Refreshes "Up next" and "Recently played" (on track change and whenever
-  /// the left panel opens).
-  Future<void> _loadQueue() async {
-    final player = _player, epoch = _sourceEpoch;
-    if (player is! QueueClient) return;
-    final queue = player as QueueClient;
-    try {
-      final results =
-          await Future.wait([queue.queue(), queue.recentlyPlayed()]);
-      if (!mounted || epoch != _sourceEpoch) return;
-      setState(() {
-        _upNext = results[0];
-        _recent = results[1];
-      });
-    } catch (e) {
-      log('queue failed: $e');
-    }
-  }
-
-  /// What the listener hears: the source position minus the calibrated
-  /// delay of the room they listen in (0 unless that room plays this track).
-  /// Seeks stay in source-track time.
-  int _audibleMs() =>
-      _now?.audibleMs(_audioSync?.lyricDelayMs(_now?.deviceId) ?? 0) ?? 0;
-
-  /// Highlight slightly early (Settings offset) so lines feel in time with
-  /// the vocals.
-  int _positionMs() => _audibleMs() + _s.offsetMs;
-
-  void _tick() {
-    if (_now == null || _lines.isEmpty) return;
-    final pos = _positionMs();
-    var idx = -1;
-    for (var i = 0; i < _lines.length && _lines[i].ms <= pos; i++) {
-      idx = i;
-    }
-    if (idx != _index) setState(() => _index = idx);
   }
 
   late bool _fullScreen = _isDesktop && _s.startFullScreen;
@@ -583,11 +309,11 @@ class _LyricsScreenState extends State<LyricsScreen>
       if (!_fullScreen) return false; // like browsers: Esc only leaves
       _toggleFullScreen();
     } else if (key == LogicalKeyboardKey.space) {
-      _playPause();
+      _playback.playPause();
     } else if (key == LogicalKeyboardKey.arrowRight) {
-      _next();
+      _playback.next();
     } else if (key == LogicalKeyboardKey.arrowLeft) {
-      _previous();
+      _playback.previous();
     } else {
       return false;
     }
@@ -850,46 +576,16 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
   }
 
-  // --- playing from the right panel's lists ---
-
-  /// Queue songs can't be jumped to directly; skip forward to reach one,
-  /// which keeps the rest of the queue intact.
-  void _playUpNext(int i) {
-    final player = _player;
-    if (player is QueueClient) {
-      _playFromList(() => (player as QueueClient).skip(i + 1));
-    }
-  }
-
-  void _playRecent(int i) {
-    final t = _recent[i];
-    final player = _player;
-    if (player is QueueClient) {
-      _playFromList(() =>
-          (player as QueueClient).playTrack(t.uri, contextUri: t.contextUri));
-    }
-  }
-
-  Future<void> _playFromList(Future<void> Function() action) async {
-    final epoch = _sourceEpoch;
-    await _playback(action);
-    // Spotify updates the queue / history shortly after the change.
-    Timer(const Duration(milliseconds: 900), () {
-      if (mounted && epoch == _sourceEpoch) _loadQueue();
-    });
-  }
-
   @override
   void dispose() {
-    _pollTimer?.cancel();
-    _tickTimer?.cancel();
-    _errorTimer?.cancel();
     _saveSize?.cancel();
     widget.settings.removeListener(_onSettings);
     _lifecycle.dispose();
     HardwareKeyboard.instance.removeHandler(_onKey);
     if (_isDesktop) windowManager.removeListener(this);
     _sources.removeListener(_onSourceState);
+    _playback.removeListener(_onPlayback);
+    _playback.dispose();
     _audioSync?.dispose();
     _sources.dispose();
     _zoom.dispose();
@@ -933,7 +629,7 @@ class _LyricsScreenState extends State<LyricsScreen>
             ),
             if (_phase == ConnectionPhase.running && _now != null)
               ProgressLine(
-                position: _audibleMs,
+                position: _playback.audibleMs,
                 durationMs: _now!.durationMs,
                 playing: _now!.isPlaying,
               ),
@@ -945,22 +641,23 @@ class _LyricsScreenState extends State<LyricsScreen>
                 autoHide: s.autoHide,
                 child: NowPlayingPanel(
                   now: _now,
-                  position: _audibleMs,
-                  onPlayPause: _playPause,
-                  onNext: _next,
-                  onPrevious: _previous,
-                  onSeek: _seek,
-                  onVolume: _setVolume,
+                  position: _playback.audibleMs,
+                  onPlayPause: _playback.playPause,
+                  onNext: _playback.next,
+                  onPrevious: _playback.previous,
+                  onSeek: _playback.seek,
+                  onVolume: _playback.setVolume,
                   isFullScreen: _fullScreen,
                   onToggleFullScreen: _isDesktop ? _toggleFullScreen : null,
-                  liked: _liked,
-                  onToggleLike: _player is FavoritesClient ? _toggleLike : null,
+                  liked: _playback.liked,
+                  onToggleLike:
+                      _player is FavoritesClient ? _playback.toggleLike : null,
                   canSetVolume: _player is VolumeClient,
                   controlHint: _source == MusicSource.spotify
                       ? 'Playback controls require Spotify Premium.'
                       : 'An Apple Music subscription is required for catalog playback.',
                   onSearch: _player is SearchClient ? _openCatalog : null,
-                  error: _controlError,
+                  error: _playback.controlError,
                   canControl: _canControl,
                   onOpenSettings: _openSettings,
                   onOpenDevices: _audioSync == null ? null : _openDevices,
@@ -972,18 +669,18 @@ class _LyricsScreenState extends State<LyricsScreen>
                 left: false,
                 hoverOpens: s.hoverOpensPanels,
                 autoHide: s.autoHide,
-                onOpen: _loadQueue,
+                onOpen: _playback.loadQueue,
                 verticalPadding: 0, // lists run the full height
                 child: RightPanel(
                   supportsQueue: _player is QueueClient,
-                  options: _options,
-                  selected: _selected,
-                  loading: _loadingLyrics,
-                  onSelect: _selectVersion,
-                  upNext: _upNext,
-                  recent: _recent,
-                  onPlayUpNext: _playUpNext,
-                  onPlayRecent: _playRecent,
+                  options: _playback.options,
+                  selected: _playback.selected,
+                  loading: _playback.loadingLyrics,
+                  onSelect: _playback.selectVersion,
+                  upNext: _playback.upNext,
+                  recent: _playback.recent,
+                  onPlayUpNext: _playback.playUpNext,
+                  onPlayRecent: _playback.playRecent,
                 ),
               ),
             // Settings overlay, above everything (fades in and out).
@@ -1048,8 +745,8 @@ class _LyricsScreenState extends State<LyricsScreen>
                 client: player as SearchClient,
                 onPlayed: () {
                   if (mounted && epoch == _sourceEpoch) {
-                    _poll();
-                    _loadQueue();
+                    _playback.poll();
+                    _playback.loadQueue();
                   }
                 },
               ));
@@ -1125,13 +822,13 @@ class _LyricsScreenState extends State<LyricsScreen>
                   onTap: _openCatalog),
           ]));
         }
-        if (_lines.isEmpty) return const _Hint('•  •  •');
+        if (_playback.lines.isEmpty) return const _Hint('•  •  •');
         return LyricsView(
-          lines: _lines,
-          index: _index,
-          position: _positionMs,
+          lines: _playback.lines,
+          index: _playback.index,
+          position: _playback.positionMs,
           // Clicking a line seeks, which needs Premium.
-          onLineTap: _canControl ? _seek : null,
+          onLineTap: _canControl ? _playback.seek : null,
         );
     }
   }
