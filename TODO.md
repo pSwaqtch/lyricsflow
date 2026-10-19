@@ -216,6 +216,40 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 
 ---
 
+## 5. Merge audio-sync into Lyricsflow
+
+Detailed checklist: [audio-sync integration TODO](docs/audio-sync-integration-todo.md).
+
+Use Lyricsflow as the shared control surface while Snapcast remains an independent
+background audio engine. The repository import is complete; app and runtime
+integration remain open.
+
+- [ ] First delivery: playback/app boundaries, Devices screen, room controls,
+      Spotify transfer, and lyric timing calibrated to the listening output.
+- [ ] Desktop integration: service management, reliable Windows supervision,
+      runtime-path migration, packaging, and replacement tray controls.
+- [ ] Verify Mac, Windows, and Android behavior, migration/rollback, recovery,
+      and updated operating documentation before retiring the standalone checkout.
+
+---
+
+## 6. Apple Music alongside Spotify
+
+Implementation and setup: [Apple Music guide](docs/apple-music.md). Architecture:
+[provider boundary ADR](docs/adr-apple-music-providers.md).
+
+- [x] Provider-neutral playback contract and shared track/account models.
+- [x] Persist source selection and isolate in-flight responses between sessions.
+- [x] Native MusicKit in-app playback and catalog song search on Apple platforms.
+- [x] Follow the local Music app: Apple Events on macOS, system player on iOS.
+- [x] Capability-aware controls, Apple permission errors, and bounded native calls.
+- [x] Keep Spotify available; allow Apple-only launches without a Spotify client ID.
+- [x] Client, lifecycle, catalog UI, and shared model tests.
+- [ ] Configure the MusicKit App Service and signing for the app identifier.
+- [ ] Complete the signed-device and release-build checks in the Apple Music guide.
+
+---
+
 ## Notes for implementation
 
 - ~~Move user-facing tunables into the settings model~~ — done (`settings.dart`).

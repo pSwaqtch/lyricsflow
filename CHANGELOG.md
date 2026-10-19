@@ -10,6 +10,28 @@ locally, tag `v<version>`).
 
 ## [Unreleased]
 
+### Added
+- Devices / Rooms backend: persistent Snapcast control, authoritative room state,
+  reconnects, confirmed receiver volume/mute/latency and group stream commands,
+  Spotify device discovery and verified transfer using the existing PKCE login.
+  Explicit stream/device bindings report partial routing failures and stale data.
+  Devices / Rooms UI exposes server setup, speaker controls, Spotify outputs,
+  receiver pairing, and confirmed room routing. Live multi-device verification
+  remains separate work.
+- Apple Music sources alongside Spotify: native in-app MusicKit playback with
+  catalog search, and following the separate Music app on macOS/iOS.
+- Source selection in connection/account screens, provider-specific controls,
+  persisted connections, and protection against stale results after switching.
+- Apple Music setup/verification guide and the audio-sync integration TODO.
+
+### Changed
+- Concurrent Spotify token refreshes share one request; account changes invalidate
+  in-flight device operations, and logout waits for pending token storage writes.
+- Spotify client ID is optional for Apple-only launches.
+- Pause the Lyricsflow-owned player when switching sources; external playback
+  continues. Apple capabilities and platform requirements are documented in
+  `docs/apple-music.md`; signed-device playback validation is still required.
+
 ## [1.0.0] - Unreleased
 
 First release.

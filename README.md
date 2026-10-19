@@ -1,7 +1,8 @@
 # Lyricsflow
 
-Full-screen, Apple Music–style **live synced lyrics** for whatever Spotify is
-playing. A Flutter app for Windows, macOS and Android (iOS and Linux
+Full-screen, Apple Music–style **live synced lyrics** for Spotify and Apple
+Music. Choose Spotify, play Apple Music inside Lyricsflow, or follow the local
+Music app on Apple platforms. A Flutter app for Windows, macOS and Android (iOS and Linux
 scaffolding present) plus a small PowerShell terminal version.
 
 - Plain, distraction-free screen: just the lyrics over a slowly moving,
@@ -104,8 +105,13 @@ account chooser (`show_dialog=true`) instead of reusing the browser session.
    `sudo xcodebuild -runFirstLaunch`. CocoaPods if Flutter asks for it
    (`brew install cocoapods`).
 2. Flutter (stable) on PATH; `flutter doctor` must show the *Xcode* row ✓.
-3. Same Spotify app and `.env.local` as on Windows (redirect URI
-   `http://127.0.0.1:8888/callback`).
+   **Xcode 27 requires Flutter 3.44.8 or newer** for universal macOS builds.
+   Older Flutter versions incorrectly report missing architectures even when
+   the framework contains both `arm64` and `x86_64`. Update the stable SDK with
+   `flutter upgrade` before building ([upstream fix](https://github.com/flutter/flutter/pull/188625)).
+3. For Spotify, use the same Spotify app and `.env.local` as on Windows
+   (redirect URI `http://127.0.0.1:8888/callback`). For Apple Music only, no
+   Spotify client ID is needed; follow the [Apple Music setup](docs/apple-music.md).
 4. Run:
 
    ```bash
@@ -125,6 +131,16 @@ account chooser (`show_dialog=true`) instead of reusing the browser session.
 On macOS: settings are also in the app menu (**Settings… ⌘,**), full screen
 is the green button / **⌃⌘F** / Esc to leave, and two-finger trackpad swipes
 open the side panels.
+
+### Apple Music
+
+Choose a source on the connection screen or under **Settings → Account**.
+The **Lyricsflow player** uses native MusicKit (macOS 14+, iOS 15+) and includes
+catalog search. **Music app** follows playback in the separate local app (macOS
+12+, iOS 15+). Spotify remains available alongside both modes.
+
+See [Apple Music setup and verification](docs/apple-music.md) for developer
+registration, signing, permissions, supported controls, and device checks.
 
 ### Terminal version
 
@@ -151,7 +167,8 @@ Reads track + position from Windows media controls (SMTC), no Spotify login.
 | Play from lists | Click a song in Up next (skips forward to it) or Recent |
 | Pick another lyrics version | Right panel → Lyrics (choice is remembered per track) |
 | Settings | Gear button in the left panel · Ctrl+, · right-click the lyrics · Esc closes |
-| Account (profile, log out, switch account) | Settings → Account |
+| Music source, account, disconnect | Settings → Account |
+| Search and play Apple Music inside Lyricsflow | Lyricsflow player → Search Apple Music |
 
 ---
 
@@ -161,8 +178,10 @@ All logic lives in `app/lib/`:
 
 | File | Responsibility |
 |---|---|
-| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling Spotify every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also log out / switch account, the settings overlay, settings that need more than a rebuild (wakelock, re-timing lyrics, remembered window size), one-finger touch swipes, and pausing polling while the app is hidden (`AppLifecycleListener`). Also `log()` → `%TEMP%\lyricsflow.log`. |
-| `spotify.dart` | `SpotifyClient`: PKCE login (desktop: loopback HTTP server on 127.0.0.1:8888; Android/iOS: `flutter_web_auth_2` with `lyricsflow://callback`), token refresh (refresh token kept by `TokenStore`), profile (`/me` → `SpotifyProfile`, Premium check), cancellable login, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. `NowPlaying` extrapolates position with a `Stopwatch` between polls. |
+| `main.dart` | App entry, window setup (window_manager), `LyricsScreen` state: polling the active provider every 1.5 s, picking the active line every 50 ms, global keyboard handler, double-click/swipe detection, full-screen switching + content zoom, wiring panels. Also provider/account selection, the settings overlay, settings that need more than a rebuild (wakelock, re-timing lyrics, remembered window size), one-finger touch swipes, and pausing polling while the app is hidden (`AppLifecycleListener`). Also `log()` → `%TEMP%\lyricsflow.log`. |
+| `spotify.dart` | `SpotifyClient`: PKCE login (desktop: loopback HTTP server on 127.0.0.1:8888; Android/iOS: `flutter_web_auth_2` with `lyricsflow://callback`), token refresh (refresh token kept by `TokenStore`), profile (`/me` → `SpotifyProfile`, Premium check), cancellable login, `nowPlaying()` (`/me/player`), playback commands, volume, queue, recently played, Liked Songs. Shared playback models live in `playback/models.dart`. |
+| `playback/` | Shared playback models/capabilities, provider picker, session controller, and artwork decoding. Source transitions invalidate stale responses and pause only the owned player. |
+| `apple_music/` | Native channel adapter and catalog search UI. The Swift implementation lives in `app/packages/lyricsflow_musickit/`. |
 | `lyrics.dart` | lrclib fetch (`/api/get` + 2 searches in parallel), ranking (`rankLyrics`: duration ±3 s → native script → closest duration, de-duplicated), LRC parsing (incl. enhanced `<mm:ss>` word stamps), **word-timing estimation**, script detection, HTML-entity decoding. Pure Dart, unit-tested. |
 | `lyrics_view.dart` | The lyrics UI: centred auto-scroll (`Scrollable.ensureVisible`), distance blur/dim, per-frame active line (`Ticker`), per-word sweep (`ShaderMask`) + glow, instrumental dots, user-scroll "browsing" mode and click-to-seek. |
 | `panels.dart` | `EdgePanel` (hover/swipe side panel), `NowPlayingPanel` (left), `RightPanel` with tabs, volume control. |
@@ -176,11 +195,11 @@ All logic lives in `app/lib/`:
 ### Data flow
 
 ```
-Timer 1.5s ─► SpotifyClient.nowPlaying() ─► _now (NowPlaying)
+Timer 1.5s ─► active MusicClient.nowPlaying() ─► _now (NowPlaying)
                   │ track changed?
                   ├─► fetchLyricsOptions() ─► _options ─► _lines (selected version)
-                  ├─► queue()/recentlyPlayed() ─► right panel
-                  └─► isLiked()
+                  ├─► queue()/recentlyPlayed() ─► right panel (if supported)
+                  └─► isLiked() (if supported)
 Timer 50ms ─► _tick(): active line index from _now.positionMs + _leadMs
 Ticker (active line only) ─► word progress every frame from position()
 ```
@@ -218,8 +237,10 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
 ## Gotchas / decisions worth knowing
 
 - **Release icons:** icon tree-shaking strips *all* Material icons from this
-  app (font shrinks to ~1 KB, buttons render blank). Always build release with
-  `--no-tree-shake-icons` (`run.ps1 -Release` does).
+  app (font shrinks to ~1 KB, buttons render blank). Use
+  `--no-tree-shake-icons` with `flutter build`. The launchers use
+  `flutter run --release`, which preserves icon fonts without this flag;
+  `flutter run` does not accept `--no-tree-shake-icons`.
 - **Spotify API, Feb 2026 change:** Liked Songs use `/me/library` +
   `/me/library/contains` with `uris=spotify:track:…`; the old
   `/me/tracks{,/contains}` with `ids=` no longer works.
@@ -325,7 +346,8 @@ log out / re-login, the settings screen, the app icon and identity, macOS
 support, mobile login, secure token storage, signed Android builds, the
 Windows installer and a release process. Open: store submissions, code signing /
 notarization, Spotify extended quota and the lyrics-licensing question. Next:
-merging [audio-sync](#audio-sync) into the app.
+finish signed-device [Apple Music verification](docs/apple-music.md), then
+merge [audio-sync](#audio-sync) into the app.
 
 ---
 
@@ -334,7 +356,7 @@ merging [audio-sync](#audio-sync) into the app.
 ```powershell
 cd app
 flutter analyze
-flutter test          # parser, ranking, word timing, highlight styles, settings, settings screen, token store
+flutter test          # lyrics, settings, token storage, Apple clients, source lifecycle, catalog UI
 ```
 
 Release builds log to `%TEMP%\lyricsflow.log`: Flutter layout errors (which
