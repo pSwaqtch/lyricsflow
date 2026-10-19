@@ -97,6 +97,7 @@ class RoomControls extends StatelessWidget {
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: const Text('Play Spotify here')),
         ]),
+        if (paired) _ListeningOutput(group: group, controller: controller),
       ],
       if (group.receivers.isEmpty)
         const Padding(
@@ -123,5 +124,69 @@ class RoomControls extends StatelessWidget {
       PlaybackRouteStatus.serverDisconnected => 'Waiting for the audio server.',
       _ => 'Room routing is unavailable.',
     };
+  }
+}
+
+/// Lyrics follow this room's speakers once its audible delay is calibrated.
+class _ListeningOutput extends StatefulWidget {
+  const _ListeningOutput({required this.group, required this.controller});
+  final SnapcastGroup group;
+  final DevicesController controller;
+
+  @override
+  State<_ListeningOutput> createState() => _ListeningOutputState();
+}
+
+class _ListeningOutputState extends State<_ListeningOutput> {
+  double? _dragging;
+
+  AudioSyncBackend get _backend => widget.controller.backend;
+
+  Future<void> _save(Future<void> Function() action) async {
+    try {
+      await action();
+    } on Exception catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+            ?.showSnackBar(SnackBar(content: Text('$error')));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final group = widget.group, calibration = _backend.calibration;
+    final listening = calibration.listeningGroupId == group.id;
+    final delay =
+        _dragging ?? calibration.delayFor(group.streamId, group.id).toDouble();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('I listen in this room'),
+          subtitle: const Text(
+              'Lyrics wait for these speakers while Spotify plays here.',
+              style: devicesMutedText),
+          value: listening,
+          onChanged: (on) =>
+              _save(() => _backend.selectListeningGroup(on ? group.id : null))),
+      if (listening) ...[
+        Text('Speaker delay: ${delay.round()} ms', style: devicesMutedText),
+        Slider(
+            value: delay,
+            max: ListeningCalibration.maximumDelayMs.toDouble(),
+            divisions: ListeningCalibration.maximumDelayMs ~/ 10,
+            label: '${delay.round()} ms',
+            onChanged: (v) => setState(() => _dragging = v),
+            onChangeEnd: (v) async {
+              await _save(
+                  () => _backend.setListeningDelay(group.id, v.round()));
+              if (mounted) setState(() => _dragging = null);
+            }),
+        const Text(
+            'Increase until a word lights up as you hear it. Measured per '
+            'room and source; separate from the lyrics offset in Settings.',
+            style: devicesMutedText),
+      ],
+    ]);
   }
 }

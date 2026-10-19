@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../playback/device_controller.dart';
 import '../playback/devices.dart';
+import 'calibration.dart';
 import 'failures.dart';
 import 'playback_route.dart';
 import 'room_commands.dart';
@@ -18,9 +19,11 @@ class AudioSyncBackend extends ChangeNotifier {
       {required PlaybackDeviceClient spotifyClient,
       required AudioSyncLogger log,
       AudioSyncSettingsStore? settings,
+      ListeningCalibrationStore? calibrationStore,
       SnapcastRpc? rpc})
       : _log = log,
         _settings = settings ?? PreferencesAudioSyncStore(),
+        _calibrationStore = calibrationStore ?? PreferencesCalibrationStore(),
         session =
             SnapcastSession(rpc: rpc ?? SnapcastRpcClient(log: log), log: log),
         spotify = PlaybackDevicesController(client: spotifyClient, log: log) {
@@ -31,16 +34,19 @@ class AudioSyncBackend extends ChangeNotifier {
   }
   final AudioSyncLogger _log;
   final AudioSyncSettingsStore _settings;
+  final ListeningCalibrationStore _calibrationStore;
   final SnapcastSession session;
   final PlaybackDevicesController spotify;
   late final SnapcastRoomCommands rooms;
   AudioSyncConfiguration? _configuration;
+  ListeningCalibration _calibration = ListeningCalibration();
   Exception? _failure;
   bool _busy = false, _initialized = false, _closed = false;
   int _operationId = 0;
   Future<void>? _closing;
 
   AudioSyncConfiguration? get configuration => _configuration;
+  ListeningCalibration get calibration => _calibration;
   Exception? get failure => _failure;
   bool get busy => _busy;
   Uri? get snapwebUri => _configuration?.endpoint.webUri;
@@ -51,6 +57,10 @@ class AudioSyncBackend extends ChangeNotifier {
         _ensureOpen();
         _configuration = configuration;
         _initialized = true;
+        if (configuration != null) {
+          _calibration = await _calibrationStore.load(configuration.endpoint);
+          _ensureOpen();
+        }
         if (configuration?.autoConnect == true) {
           await session.connect(configuration!.endpoint);
         }
@@ -60,6 +70,8 @@ class AudioSyncBackend extends ChangeNotifier {
   Future<void> configure(AudioSyncConfiguration configuration) =>
       _operation(() async {
         await _settings.save(configuration);
+        _ensureOpen();
+        _calibration = await _calibrationStore.load(configuration.endpoint);
         _ensureOpen();
         _configuration = configuration;
         _initialized = true;
@@ -96,6 +108,7 @@ class AudioSyncBackend extends ChangeNotifier {
         await _settings.clear();
         _ensureOpen();
         _configuration = null;
+        _calibration = ListeningCalibration();
         await session.disconnect();
       });
 
@@ -133,6 +146,32 @@ class AudioSyncBackend extends ChangeNotifier {
         _ensureOpen();
         _configuration = updated;
       });
+
+  /// Audible delay for lyrics; 0 unless the listening room plays [activeDeviceId].
+  int lyricDelayMs(String? activeDeviceId) => listeningDelayMs(
+      server: session.state,
+      configuration: _configuration,
+      calibration: _calibration,
+      activeDeviceId: activeDeviceId);
+
+  /// Not an [_operation]: calibration is tuned while routing may be pending.
+  Future<void> selectListeningGroup(String? groupId) =>
+      _saveCalibration(_calibration.withListeningGroup(groupId));
+
+  Future<void> setListeningDelay(String groupId, int ms) {
+    final group = session.state.snapshot?.group(groupId);
+    if (group == null) throw disconnectedFailure;
+    return _saveCalibration(
+        _calibration.withDelay(group.streamId, groupId, ms));
+  }
+
+  Future<void> _saveCalibration(ListeningCalibration value) async {
+    _ensureOpen();
+    final endpoint = _requireConfiguration().endpoint;
+    _calibration = value;
+    _changed();
+    await _calibrationStore.save(endpoint, value);
+  }
 
   GroupPlaybackRoute routeForGroup(String groupId) =>
       GroupPlaybackRoute.resolve(

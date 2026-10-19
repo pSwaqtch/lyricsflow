@@ -105,20 +105,27 @@ playback and background-lifecycle work.
 
 ## Phase 3: Lyrics aligned with the listening output — first delivery
 
-- [ ] Add explicit listening-output selection, including a controller-only device
-  whose screen follows another room's speakers.
-- [ ] Store calibration by server, source route, and listening output, separately
+- [x] Add explicit listening-output selection, including a controller-only device
+  whose screen follows another room's speakers. Devices → room → “I listen in
+  this room” (`audio_sync/calibration.dart`).
+- [x] Store calibration by server, source route, and listening output, separately
   from the user's existing lyric lead/lag preference and Snapcast latency trim.
 - [ ] Measure audible delay on the actual hardware. Do not assume that subtracting
   the configured 400 ms server buffer gives the correct lyric position.
-- [ ] Apply compensation only when the active playback source matches the selected
-  output. Preserve normal lyric timing outside that route.
-- [ ] Use a shared timeline for lyrics and displayed audible progress; keep seek
-  commands expressed in source-track time.
+- [x] Apply compensation only when the active playback source matches the selected
+  output. Preserve normal lyric timing outside that route. Matching uses the
+  device ID from each Spotify poll, so it works with the Devices screen closed.
+- [x] Use a shared timeline for lyrics and displayed audible progress; keep seek
+  commands expressed in source-track time (`NowPlaying.audibleMs`).
 - [ ] Handle pause/resume, seek, track changes, source changes, and reconnects;
   account for buffered transitions rather than blindly subtracting a constant.
-- [ ] Define stale-position behavior when Spotify polling fails so extrapolation
-  does not advance indefinitely beyond valid playback state.
+  Done: a pause drains to the paused position, a new track holds at 0 until the
+  buffer arrives, server loss or a route change falls back to normal timing.
+  Open: on resume the display steps back by the delay; the previous track's
+  last lines are dropped at a track change instead of finishing.
+- [x] Define stale-position behavior when Spotify polling fails so extrapolation
+  does not advance indefinitely beyond valid playback state. Extrapolation stops
+  8 s after the last successful poll (`NowPlaying.maxExtrapolationMs`).
 - [ ] Measure and document residual alignment error and an acceptance tolerance on
   each supported output; Spotify polling does not establish sample-accurate timing.
 
@@ -162,8 +169,9 @@ playback and background-lifecycle work.
   concurrent requests, disconnect/reconnect, external state changes, command
   failures, and Spotify transfer failures. Use fake transports and clocks.
   No tests cover `app/lib/audio_sync/` or `playback/device_controller.dart` yet.
-- [ ] Test timeline behavior for calibration, unrelated sources, paused playback,
-  seek, buffered track transitions, and stale state without sleeps.
+- [x] Test timeline behavior for calibration, unrelated sources, paused playback,
+  seek, buffered track transitions, and stale state without sleeps
+  (`test/listening_timeline_test.dart`).
 - [ ] Test Devices while logged out, connecting, connected, disconnected, and after
   failed commands; verify desktop and phone layouts and accessible controls.
 - [ ] Test host-adapter errors, repeated operations, partial installation, failed

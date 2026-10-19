@@ -15,6 +15,7 @@ class NowPlaying {
     this.artUrl,
     this.coverUrl,
     this.volumePercent,
+    this.deviceId,
     ElapsedMilliseconds? elapsedMilliseconds,
   }) : _elapsed = elapsedMilliseconds ?? _startClock();
 
@@ -23,10 +24,30 @@ class NowPlaying {
   final bool isPlaying;
   final String? artUrl, coverUrl;
   final int? volumePercent;
+
+  /// The Spotify Connect device playing this track; null for other sources.
+  final String? deviceId;
   final ElapsedMilliseconds _elapsed;
 
+  /// When polls keep failing, stop extrapolating instead of running ahead of
+  /// the last known playback state indefinitely.
+  static const maxExtrapolationMs = 8000;
+
+  /// Source-track time, the position seek commands use.
   int get positionMs =>
-      (progressMs + (isPlaying ? _elapsed() : 0)).clamp(0, durationMs);
+      (progressMs + (isPlaying ? _elapsed().clamp(0, maxExtrapolationMs) : 0))
+          .clamp(0, durationMs);
+
+  /// What the listener hears through an output [outputDelayMs] behind the
+  /// source. After a pause the output keeps draining its buffer, so the
+  /// audible position catches up to the paused source position.
+  int audibleMs(int outputDelayMs) {
+    if (outputDelayMs <= 0) return positionMs;
+    final lag = isPlaying
+        ? outputDelayMs
+        : (outputDelayMs - _elapsed()).clamp(0, outputDelayMs);
+    return (positionMs - lag).clamp(0, durationMs);
+  }
 }
 
 ElapsedMilliseconds _startClock() {

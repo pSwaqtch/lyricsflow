@@ -4,6 +4,7 @@ library;
 export '../playback/device_controller.dart';
 export '../playback/devices.dart';
 export 'backend.dart';
+export 'calibration.dart';
 export 'endpoint.dart';
 export 'failures.dart';
 export 'models.dart';

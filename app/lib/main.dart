@@ -531,9 +531,15 @@ class _LyricsScreenState extends State<LyricsScreen>
     }
   }
 
+  /// What the listener hears: the source position minus the calibrated
+  /// delay of the room they listen in (0 unless that room plays this track).
+  /// Seeks stay in source-track time.
+  int _audibleMs() =>
+      _now?.audibleMs(_audioSync?.lyricDelayMs(_now?.deviceId) ?? 0) ?? 0;
+
   /// Highlight slightly early (Settings offset) so lines feel in time with
   /// the vocals.
-  int _positionMs() => (_now?.positionMs ?? 0) + _s.offsetMs;
+  int _positionMs() => _audibleMs() + _s.offsetMs;
 
   void _tick() {
     if (_now == null || _lines.isEmpty) return;
@@ -927,7 +933,7 @@ class _LyricsScreenState extends State<LyricsScreen>
             ),
             if (_phase == ConnectionPhase.running && _now != null)
               ProgressLine(
-                position: () => _now?.positionMs ?? 0,
+                position: _audibleMs,
                 durationMs: _now!.durationMs,
                 playing: _now!.isPlaying,
               ),
@@ -939,7 +945,7 @@ class _LyricsScreenState extends State<LyricsScreen>
                 autoHide: s.autoHide,
                 child: NowPlayingPanel(
                   now: _now,
-                  position: () => _now?.positionMs ?? 0,
+                  position: _audibleMs,
                   onPlayPause: _playPause,
                   onNext: _next,
                   onPrevious: _previous,

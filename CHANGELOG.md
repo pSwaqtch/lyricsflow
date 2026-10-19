@@ -18,6 +18,8 @@ locally, tag `v<version>`).
   Devices / Rooms UI exposes server setup, speaker controls, Spotify outputs,
   receiver pairing, and confirmed room routing. Live multi-device verification
   remains separate work.
+- Lyrics follow the room you listen in: pick it in Devices and calibrate its
+  speaker delay; lyrics and progress shift only while Spotify plays to that room.
 - Apple Music sources alongside Spotify: native in-app MusicKit playback with
   catalog search, and following the separate Music app on macOS/iOS.
 - Source selection in connection/account screens, provider-specific controls,
@@ -25,6 +27,7 @@ locally, tag `v<version>`).
 - Apple Music setup/verification guide and the audio-sync integration TODO.
 
 ### Changed
+- Playback position stops extrapolating 8 s after the last successful poll.
 - Concurrent Spotify token refreshes share one request; account changes invalidate
   in-flight device operations, and logout waits for pending token storage writes.
 - Spotify client ID is optional for Apple-only launches.

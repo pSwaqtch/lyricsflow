@@ -396,6 +396,7 @@ class SpotifyClient
       progressMs:
           (j['progress_ms'] as int? ?? 0) + sent.elapsedMilliseconds ~/ 2,
       isPlaying: j['is_playing'] as bool? ?? false,
+      deviceId: device?['id'] as String?,
     );
   }
 
