@@ -275,8 +275,9 @@ Changing `_scopes` automatically forces one re-login (stored scopes mismatch).
   can't). The runner starts the window hidden (`hiddenWindowAtLaunch`) so
   Dart shows it once sized. The template's *Preferences…* menu item is renamed
   *Settings…* and forwarded to Dart over the `lyricsflow/menu` channel,
-  because the native menu eats ⌘, before Flutter sees it. The sandbox needs
-  `network.client` (Spotify, lrclib) and `network.server` (loopback login).
+  because the native menu eats ⌘, before Flutter sees it. The app is not
+  sandboxed so it can manage the audio services
+  ([ADR](docs/adr-host-management.md)); direct download only, no Mac App Store.
 
 ---
 
@@ -334,8 +335,11 @@ clients through the Mac microphone. Setup and operation are documented in its ow
 README.
 
 It was developed as a separate project and imported here with `git subtree`.
-**Moving forward, audio-sync will be merged into the Lyricsflow app**, rather
-than staying a separate set of scripts and tray apps.
+**audio-sync is being merged into the Lyricsflow app**: Devices / Rooms
+controls rooms and speakers, and its *This computer* tab manages the local
+services and migrates them off this checkout
+([setup, migration, rollback](docs/audio-sync-host-setup.md)). The scripts and
+tray apps stay until those steps are verified on the hardware.
 
 ---
 

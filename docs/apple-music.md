@@ -72,8 +72,9 @@ forgets Lyricsflow's connection preference; Apple account sign-out and permissio
 revocation remain system settings. Previously connected Music app mode on macOS
 waits for Music to open without launching it during restore/polling.
 
-The macOS runner remains sandboxed. Its Apple Events exception is restricted to
-`com.apple.Music`; include this automation use in any future Mac App Store review.
+The macOS runner is no longer sandboxed so it can manage the audio services
+([host-management ADR](adr-host-management.md)); Apple Events still require the
+user's Automation consent for `com.apple.Music`.
 
 ## Verification before shipping
 

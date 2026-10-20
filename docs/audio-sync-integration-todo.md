@@ -39,11 +39,15 @@ playback and background-lifecycle work.
 - [x] Compare the imported and standalone source: scripts, configuration, and
   application assets match; ignore rules and local runtime files differ.
 - [ ] Migrate the installed Mac LaunchAgents: they still reference the standalone
-  `/Volumes/Power/projects/audio-sync` directory.
-- [ ] Replace imported absolute paths in the server plist, `snapserver.conf`, and
+  `/Volumes/Power/projects/audio-sync` directory. *Code done: Devices → This
+  computer → Move to Lyricsflow ([host setup](audio-sync-host-setup.md)); not
+  yet run on the Mac.*
+- [x] Replace imported absolute paths in the server plist, `snapserver.conf`, and
   Mac tray with generated configuration or platform application-data paths.
-- [ ] Repair Windows supervision: `snapclient-hidden.vbs` spawns the client and
+  Migration generates them under application data; the tray is retired instead.
+- [x] Repair Windows supervision: `snapclient-hidden.vbs` spawns the client and
   exits, so scheduled-task failure recovery does not supervise the client lifetime.
+  Replaced by a generated supervisor (`windows_host.dart`); unverified on Windows.
 - [x] Establish a passing Flutter baseline. `flutter analyze` is clean and
   `flutter test` passes (2026-10-20). Live Snapcast runtime health is still
   unverified.
@@ -52,26 +56,23 @@ playback and background-lifecycle work.
 
 - [x] Restore dependencies, run `flutter analyze` and `flutter test`, and resolve
   failures before adding integration code.
-- [ ] Extract playback orchestration from `main.dart` into a controller with
+- [x] Extract playback orchestration from `main.dart` into a controller with
   injected Spotify access and clock dependencies; preserve existing behavior.
-  `SourceController` owns source selection; polling, extrapolation, and the lyric
-  tick still live in `main.dart`.
+  `PlaybackController` (`playback/playback_controller.dart`).
 - [x] Add an app shell that exposes Devices independently of Spotify login,
   playback availability, or missing Spotify client configuration.
 - [x] Place new integration code under feature folders such as
   `app/lib/audio_sync/` and `app/lib/playback/`; keep widgets, domain state, and
   platform/transport adapters separate, with one responsibility per file.
-- [ ] Define typed contracts for server connection, streams, groups, clients,
+- [x] Define typed contracts for server connection, streams, groups, clients,
   selected listening output, platform capabilities, and command results.
-  Server, stream, group, client, and command-result types exist in
-  `audio_sync/models.dart`; listening output and platform capabilities remain.
-- [ ] Give network and host operations bounded timeouts, named configuration,
+  `audio_sync/models.dart`, `calibration.dart`, `host/host_models.dart`.
+- [x] Give network and host operations bounded timeouts, named configuration,
   explicit error states, and diagnostics that omit credentials.
-  Snapcast connect and request timeouts (5 s) are in place; host operations
-  do not exist yet.
-- [ ] Record an ADR for independent audio supervision, platform-helper boundaries,
+  Snapcast 5 s; host commands 10 s; readiness 15 s (macOS) / 10 s (Windows).
+- [x] Record an ADR for independent audio supervision, platform-helper boundaries,
   and receiver packaging before implementing host management.
-  `adr-audio-sync-backend.md` covers room control versus transport only.
+  [`adr-host-management.md`](adr-host-management.md).
 
 ## Phase 2: Devices and room controls — first delivery
 
@@ -97,8 +98,10 @@ playback and background-lifecycle work.
   Backend discovery, transfer, monitoring, and UI are implemented.
 - [x] Resolve the receiver by device ID, confirm availability, handle missing
   receiver/Premium/auth errors, and verify transfer before reporting success.
-- [ ] Retain separate librespot receiver credentials; a Web API token does not
+- [x] Retain separate librespot receiver credentials; a Web API token does not
   replace receiver authentication. Avoid competing browser flows on port 8888.
+  The generated server keeps librespot's `--system-cache`; the app never starts
+  librespot's OAuth flow.
 - [x] Identify the active Spotify device and selected group's source so unrelated
   Spotify playback is not presented as the audio heard in that room.
   Route matching, stale-state expiry, explicit bindings, and presentation are implemented.
@@ -117,12 +120,12 @@ playback and background-lifecycle work.
   device ID from each Spotify poll, so it works with the Devices screen closed.
 - [x] Use a shared timeline for lyrics and displayed audible progress; keep seek
   commands expressed in source-track time (`NowPlaying.audibleMs`).
-- [ ] Handle pause/resume, seek, track changes, source changes, and reconnects;
+- [x] Handle pause/resume, seek, track changes, source changes, and reconnects;
   account for buffered transitions rather than blindly subtracting a constant.
   Done: a pause drains to the paused position, a new track holds at 0 until the
   buffer arrives, server loss or a route change falls back to normal timing.
-  Open: on resume the display steps back by the delay; the previous track's
-  last lines are dropped at a track change instead of finishing.
+  Resume now holds instead of stepping back, and a track change keeps the
+  previous track until the new one is audible. Unverified on hardware.
 - [x] Define stale-position behavior when Spotify polling fails so extrapolation
   does not advance indefinitely beyond valid playback state. Extrapolation stops
   8 s after the last successful poll (`NowPlaying.maxExtrapolationMs`).
@@ -131,33 +134,45 @@ playback and background-lifecycle work.
 
 ## Phase 4: Host management and runtime migration
 
-- [ ] Implement platform adapters for local service status, start, stop, restart,
+- [x] Implement platform adapters for local service status, start, stop, restart,
   autostart, output-device selection, and log access. Explicitly report unsupported
   actions on other platforms.
-- [ ] Decide and verify the macOS helper/service integration against the app's
+  *`host/mac_host.dart`, `host/windows_host.dart`; Windows output devices reported unsupported. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Decide and verify the macOS helper/service integration against the app's
   existing sandbox and signing configuration before relying on shell commands.
-- [ ] Keep Mac server/client supervision under launchd. Distinguish a loaded job,
+  *Decided: no sandbox ([ADR](adr-host-management.md)); debug build verified unsandboxed. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Keep Mac server/client supervision under launchd. Distinguish a loaded job,
   a running process, and a connected client in health reporting.
-- [ ] Repair Windows supervision with a supported per-user supervisor or a task
+  *Status reports not installed / disabled / loaded / running; connection comes from Snapcast. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Repair Windows supervision with a supported per-user supervisor or a task
   wrapper that waits for snapclient and propagates its exit status. Preserve the
   interactive audio session, hidden launch, and restart behavior.
-- [ ] Serialize host mutations and make repeated start/stop/install operations
+  *Generated supervisor with backoff and a stop flag. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Serialize host mutations and make repeated start/stop/install operations
   safe. Restart must be explicit and target only managed processes.
-- [ ] Preserve the system-capture feedback guard: either stop the local receiver
+  *`SerializedHost`; one manager per app. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Preserve the system-capture feedback guard: either stop the local receiver
   or explicitly route it to an output excluded from BlackHole capture.
-- [ ] Capture output-device state before changes and recover it on failure without
+  *Receiver stops before output moves to BlackHole and stays stopped. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Capture output-device state before changes and recover it on failure without
   overwriting a subsequent user selection.
-- [ ] Restrict initial host management to the local machine. For remote host
+  *Restores only when output is still what Lyricsflow set. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Restrict initial host management to the local machine. For remote host
   lifecycle actions, record a separate SSH-versus-agent decision; Snapcast room
   controls alone cannot start a stopped remote client.
-- [ ] Generate host-specific configuration in application-data directories;
+  *Local only; remote lifecycle deferred in the ADR. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Generate host-specific configuration in application-data directories;
   resolve binary paths and audio devices without embedding usernames or repo paths.
-- [ ] Back up existing configuration, migrate required local settings/credentials
+  *Application-data paths; binaries resolved from Homebrew. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Back up existing configuration, migrate required local settings/credentials
   without logging secrets, switch service references, and verify readiness.
-- [ ] Restore the previous configuration and service references if migration
+  *Backup with manifest; readiness check. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Restore the previous configuration and service references if migration
   fails. Re-running migration must not create duplicate jobs or clients.
-- [ ] Package the required desktop runtime dependencies or validate their presence
+  *Automatic on failure, and Restore previous setup. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
+- [x] Package the required desktop runtime dependencies or validate their presence
   with actionable setup errors; keep installation and upgrades reproducible.
+  *Missing tools listed with install commands; not bundled. Code only; hardware checks in [host setup](audio-sync-host-setup.md).*
 - [ ] Replace the separate tray controls only after equivalent operations work
   through Lyricsflow and audio survives closing or quitting the app.
 - [ ] Retire the standalone checkout only after installed services, shortcuts,
@@ -186,6 +201,7 @@ playback and background-lifecycle work.
   hardware checks separately from automated coverage.
 - [ ] Update README, setup/migration/rollback instructions, and CHANGELOG. Remove
   obsolete duplicate instructions after their replacements are verified.
+  Written: [host setup](audio-sync-host-setup.md); removal waits for verification.
 
 First delivery is complete when Phases 1–3 pass their relevant verification checks
 on Mac and Windows, Android can control rooms with Snapdroid receiving audio, and

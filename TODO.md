@@ -181,7 +181,8 @@ Suggested structure: a `Settings` model (`settings.dart`) exposed to the tree
 - [x] macOS runner + Dart behaviour (native full screen, Settings… menu item,
       hidden-at-launch window, `run.sh`). *Tested on a Mac.*
 - [ ] Sign with Developer ID, **notarize** + staple for direct download
-      (`.dmg`), and/or ship via the Mac App Store (sandbox rules apply).
+      (`.dmg`). The app is unsandboxed to manage audio services, so not the
+      Mac App Store ([ADR](docs/adr-host-management.md)).
 
 ### Windows
 
@@ -228,6 +229,8 @@ integration remain open.
       Spotify transfer, and lyric timing calibrated to the listening output.
 - [ ] Desktop integration: service management, reliable Windows supervision,
       runtime-path migration, packaging, and replacement tray controls.
+      *Code done ([host setup](docs/audio-sync-host-setup.md)); hardware
+      checks open.*
 - [ ] Verify Mac, Windows, and Android behavior, migration/rollback, recovery,
       and updated operating documentation before retiring the standalone checkout.
 

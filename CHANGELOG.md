@@ -20,6 +20,10 @@ locally, tag `v<version>`).
   remains separate work.
 - Lyrics follow the room you listen in: pick it in Devices and calibrate its
   speaker delay; lyrics and progress shift only while Spotify plays to that room.
+- Devices → This computer: status, start/stop/restart, start at login, output
+  mode with a feedback guard, logs, and a backed-up migration (with rollback) of
+  the audio services off the standalone audio-sync checkout. Windows runs
+  snapclient under a supervising wrapper that restarts it.
 - Apple Music sources alongside Spotify: native in-app MusicKit playback with
   catalog search, and following the separate Music app on macOS/iOS.
 - Source selection in connection/account screens, provider-specific controls,
@@ -27,6 +31,10 @@ locally, tag `v<version>`).
 - Apple Music setup/verification guide and the audio-sync integration TODO.
 
 ### Changed
+- The macOS app is no longer sandboxed (needed to manage audio services);
+  existing preferences are imported once. Mac distribution is direct download.
+- Playback polling and lyric timing moved into `PlaybackController`; resume and
+  track changes through a delayed room no longer jump.
 - Playback position stops extrapolating 8 s after the last successful poll.
 - Concurrent Spotify token refreshes share one request; account changes invalidate
   in-flight device operations, and logout waits for pending token storage writes.
