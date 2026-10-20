@@ -1,3 +1,6 @@
 # Local secrets (Spotify client ID/secret) — never commit.
 .env
 .env.*
+
+# macOS Finder metadata.
+.DS_Store
