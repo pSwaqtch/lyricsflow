@@ -57,6 +57,24 @@ void log(String message) {
   } catch (_) {}
 }
 
+/// The macOS app used to be sandboxed, which kept its preferences inside its
+/// container. Unsandboxed, it reads ~/Library/Preferences, so bring the old
+/// values over once (through cfprefsd, which caches preference files).
+Future<void> _importSandboxedPreferences() async {
+  const domain = 'com.krupalvirani.lyricsflow';
+  final old = File('${Platform.environment['HOME']}/Library/Containers/'
+      '$domain/Data/Library/Preferences/$domain.plist');
+  try {
+    if (!old.existsSync()) return;
+    final current = await Process.run('/usr/bin/defaults', ['read', domain]);
+    if (current.exitCode == 0) return; // already has its own preferences
+    await Process.run('/usr/bin/defaults', ['import', domain, old.path]);
+    log('imported sandboxed preferences');
+  } catch (e) {
+    log('preference import failed: $e');
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Release builds hide layout/render errors (widgets just vanish); log them.
@@ -64,6 +82,7 @@ Future<void> main() async {
     log('flutter error: ${details.exceptionAsString()}');
     FlutterError.presentError(details);
   };
+  if (Platform.isMacOS) await _importSandboxedPreferences();
   final settings = SettingsController();
   await settings.load();
   final s = settings.value;

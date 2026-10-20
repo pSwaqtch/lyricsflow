@@ -5,7 +5,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../playback/source_controller.dart';
 import '../audio_sync.dart';
+import '../host/host_controller.dart';
 import 'devices_controller.dart';
+import 'host_section.dart';
 import 'receiver_controls.dart';
 import 'room_controls.dart';
 import 'section_widgets.dart';
@@ -29,7 +31,9 @@ class _DevicesScreenState extends State<DevicesScreen>
       _compactWidth = 600.0;
   late final _controller =
       DevicesController(backend: widget.backend, sources: widget.sources);
-  late final _tabs = TabController(length: 2, vsync: this);
+  late final _host = HostController();
+  late final _tabs =
+      TabController(length: _host.supported ? 3 : 2, vsync: this);
   late final AppLifecycleListener _lifecycle;
 
   @override
@@ -42,7 +46,10 @@ class _DevicesScreenState extends State<DevicesScreen>
           unawaited(_controller.refresh());
         });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_controller.refresh());
+      if (mounted) {
+        unawaited(_controller.refresh());
+        unawaited(_host.refresh());
+      }
     });
   }
 
@@ -50,6 +57,7 @@ class _DevicesScreenState extends State<DevicesScreen>
   void dispose() {
     _lifecycle.dispose();
     _controller.dispose();
+    _host.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -108,9 +116,11 @@ class _DevicesScreenState extends State<DevicesScreen>
                       TabBar(
                           controller: _tabs,
                           dividerColor: Colors.white12,
-                          tabs: const [
-                            Tab(text: 'Rooms'),
-                            Tab(text: 'Spotify devices'),
+                          tabs: [
+                            const Tab(text: 'Rooms'),
+                            const Tab(text: 'Spotify devices'),
+                            if (_host.supported)
+                              const Tab(text: 'This computer'),
                           ]),
                       SizedBox(
                           height: 2,
@@ -134,6 +144,11 @@ class _DevicesScreenState extends State<DevicesScreen>
                               child: TabBarView(controller: _tabs, children: [
                                 _rooms(),
                                 SpotifyDevices(controller: _controller),
+                                if (_host.supported)
+                                  HostSection(
+                                      host: _host,
+                                      snapshot: widget
+                                          .backend.session.state.snapshot),
                               ]))),
                     ]);
                   });
