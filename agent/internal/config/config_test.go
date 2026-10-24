@@ -1,0 +1,46 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func valid() Config {
+	return Config{Role: RoleNode, Listen: "100.1.2.3:7480", Token: "t", Services: []Service{
+		{Name: "client", Kind: KindProcess, Command: []string{"snapclient"}},
+		{Name: "feed", Kind: KindFeed, Command: []string{"shairport-sync"}, Target: "h:4953"},
+	}}
+}
+
+func TestSaveLoadRoundTripAndPermissions(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "sub", "agent.json")
+	if err := Save(p, valid()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil || got.Token != "t" || len(got.Services) != 2 {
+		t.Fatalf("Load = %+v, %v", got, err)
+	}
+	if st, _ := os.Stat(p); st.Mode().Perm() != 0o600 {
+		t.Fatalf("mode = %v", st.Mode().Perm())
+	}
+}
+
+func TestValidateRejects(t *testing.T) {
+	cases := map[string]func(*Config){
+		"role":      func(c *Config) { c.Role = "x" },
+		"token":     func(c *Config) { c.Token = "" },
+		"duplicate": func(c *Config) { c.Services[1].Name = "client" },
+		"feed":      func(c *Config) { c.Services[1].Target = "" },
+		"kind":      func(c *Config) { c.Services[0].Kind = "shell" },
+		"command":   func(c *Config) { c.Services[0].Command = nil },
+	}
+	for name, mutate := range cases {
+		c := valid()
+		mutate(&c)
+		if c.Validate() == nil {
+			t.Errorf("%s: expected an error", name)
+		}
+	}
+}
