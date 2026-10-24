@@ -1,0 +1,12 @@
+services:
+  snapserver:
+    build: .
+    container_name: snapserver
+    network_mode: host   # binds to the Tailscale IP set in snapserver.conf
+    restart: unless-stopped
+    volumes:
+      - librespot-cache:/cache
+      - snapserver-data:/var/lib/snapserver
+volumes:
+  librespot-cache:
+  snapserver-data:
