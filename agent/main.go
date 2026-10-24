@@ -111,9 +111,13 @@ func initCmd(args []string) error {
 		}
 		c.Services = append(c.Services, config.Service{Name: "client", Kind: config.KindProcess, Command: client})
 		if *shairport != "" {
+			conf, err := config.WriteShairportConf(*path)
+			if err != nil {
+				return err
+			}
 			c.Services = append(c.Services, config.Service{
 				Name: "feed", Kind: config.KindFeed,
-				Command: []string{*shairport, "-a", "Snapcast AirPlay", "-p", "5001", "-o", "stdout"},
+				Command: []string{*shairport, "-c", conf, "-a", "Snapcast AirPlay", "-p", "5001", "-o", "stdout"},
 				Target:  fmt.Sprintf("%s:%d", *hub, *feedPort),
 			})
 		}

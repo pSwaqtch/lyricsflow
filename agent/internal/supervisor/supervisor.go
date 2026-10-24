@@ -4,6 +4,7 @@ package supervisor
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 )
@@ -132,6 +133,8 @@ func (s *Service) loop(ctx context.Context) {
 		err := s.run(runCtx)
 		interrupted := runCtx.Err() != nil
 		cancel()
+		log.Printf("service %s ended after %s (interrupted=%t): %v",
+			s.name, time.Since(started).Round(time.Second), interrupted, err)
 
 		s.mu.Lock()
 		s.cancel = nil

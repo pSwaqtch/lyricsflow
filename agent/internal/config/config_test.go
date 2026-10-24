@@ -65,3 +65,16 @@ func TestPairingCode(t *testing.T) {
 		t.Fatalf("payload = %v", got)
 	}
 }
+
+func TestWriteShairportConfAllowsTakeover(t *testing.T) {
+	path, err := WriteShairportConf(filepath.Join(t.TempDir(), "agent.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	for _, want := range []string{`allow_session_interruption = "yes"`, `enabled = "no"`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("shairport.conf lacks %q", want)
+		}
+	}
+}

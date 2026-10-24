@@ -111,3 +111,18 @@ func PairingCode(c Config, name string) string {
 	b, _ := json.Marshal(map[string]string{"n": name, "u": "http://" + c.Listen, "t": c.Token})
 	return pairingPrefix + base64.RawURLEncoding.EncodeToString(b)
 }
+
+// ShairportConf is the AirPlay receiver's own config. By default shairport
+// refuses new connections for up to a minute after a phone drops without
+// saying goodbye (screen lock, Wi-Fi sleep), so let a new connection take
+// over. (Its session_timeout cannot go below 60 s.) Metadata is off: nothing
+// reads its pipe.
+const ShairportConf = `sessioncontrol = { allow_session_interruption = "yes"; };
+metadata = { enabled = "no"; };
+`
+
+// WriteShairportConf puts the config next to the agent's own and returns its path.
+func WriteShairportConf(configPath string) (string, error) {
+	path := filepath.Join(filepath.Dir(configPath), "shairport.conf")
+	return path, os.WriteFile(path, []byte(ShairportConf), 0o644)
+}
