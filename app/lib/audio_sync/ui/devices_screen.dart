@@ -4,8 +4,11 @@ library;
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../playback/source_controller.dart';
+import '../agent/agent_store.dart';
+import '../agent/agents_controller.dart';
 import '../audio_sync.dart';
 import '../host/host_controller.dart';
+import 'agents_section.dart';
 import 'devices_controller.dart';
 import 'host_section.dart';
 import 'receiver_controls.dart';
@@ -32,23 +35,30 @@ class _DevicesScreenState extends State<DevicesScreen>
   late final _controller =
       DevicesController(backend: widget.backend, sources: widget.sources);
   late final _host = HostController();
+  late final _agents = AgentsController(store: SecureAgentStore());
   late final _tabs =
-      TabController(length: _host.supported ? 3 : 2, vsync: this);
+      TabController(length: _host.supported ? 4 : 3, vsync: this);
   late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(
-        onHide: () => _controller.setVisible(false),
-        onShow: () {
-          _controller.setVisible(true);
-          unawaited(_controller.refresh());
-        });
+    _lifecycle = AppLifecycleListener(onHide: () {
+      _controller.setVisible(false);
+      _agents.stopPolling();
+    }, onShow: () {
+      _controller.setVisible(true);
+      _agents
+        ..startPolling()
+        ..refresh();
+      unawaited(_controller.refresh());
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_controller.refresh());
         unawaited(_host.refresh());
+        unawaited(_agents.load());
+        _agents.startPolling();
       }
     });
   }
@@ -58,6 +68,7 @@ class _DevicesScreenState extends State<DevicesScreen>
     _lifecycle.dispose();
     _controller.dispose();
     _host.dispose();
+    _agents.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -118,6 +129,7 @@ class _DevicesScreenState extends State<DevicesScreen>
                           dividerColor: Colors.white12,
                           tabs: [
                             const Tab(text: 'Rooms'),
+                            const Tab(text: 'My devices'),
                             const Tab(text: 'Spotify devices'),
                             if (_host.supported)
                               const Tab(text: 'This computer'),
@@ -143,6 +155,7 @@ class _DevicesScreenState extends State<DevicesScreen>
                                   EdgeInsets.symmetric(horizontal: padding),
                               child: TabBarView(controller: _tabs, children: [
                                 _rooms(),
+                                AgentsSection(controller: _agents),
                                 SpotifyDevices(controller: _controller),
                                 if (_host.supported)
                                   HostSection(
@@ -180,7 +193,7 @@ class _DevicesScreenState extends State<DevicesScreen>
                 key: ValueKey(group.id),
                 group: group,
                 controller: _controller,
-                onPairReceiver: () => _tabs.animateTo(1))),
+                onPairReceiver: () => _tabs.animateTo(2))),
         SliverList.builder(
             itemCount: group.receivers.length,
             itemBuilder: (_, index) => ReceiverControls(

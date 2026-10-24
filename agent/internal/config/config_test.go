@@ -1,8 +1,11 @@
 package config
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -42,5 +45,23 @@ func TestValidateRejects(t *testing.T) {
 		if c.Validate() == nil {
 			t.Errorf("%s: expected an error", name)
 		}
+	}
+}
+
+func TestPairingCode(t *testing.T) {
+	code := PairingCode(valid(), "Mac")
+	if !strings.HasPrefix(code, "lf1:") {
+		t.Fatalf("code = %q", code)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(code, "lf1:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]string
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["n"] != "Mac" || got["u"] != "http://100.1.2.3:7480" || got["t"] != "t" {
+		t.Fatalf("payload = %v", got)
 	}
 }

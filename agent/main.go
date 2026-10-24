@@ -18,6 +18,7 @@ import (
 
 	"github.com/pSwaqtch/lyricsflow/agent/internal/api"
 	"github.com/pSwaqtch/lyricsflow/agent/internal/config"
+	"github.com/pSwaqtch/lyricsflow/agent/internal/follow"
 	"github.com/pSwaqtch/lyricsflow/agent/internal/install"
 	"github.com/pSwaqtch/lyricsflow/agent/internal/output"
 	"github.com/pSwaqtch/lyricsflow/agent/internal/supervisor"
@@ -26,6 +27,7 @@ import (
 const usage = `usage: lyricsflowd <command> [flags]
 
   init       write a config (prints the pairing token)
+  pair       print the code that pairs this device in the Lyricsflow app
   run        run the agent in the foreground
   install    register with launchd (macOS) or systemd (Linux, as root)
   uninstall  remove that registration
@@ -40,6 +42,8 @@ func main() {
 	switch os.Args[1] {
 	case "init":
 		err = initCmd(os.Args[2:])
+	case "pair":
+		err = pairCmd(os.Args[2:])
 	case "run":
 		err = runCmd(os.Args[2:])
 	case "install":
@@ -71,13 +75,14 @@ func initCmd(args []string) error {
 	snapclient := fs.String("snapclient", "snapclient", "node: snapclient binary")
 	shairport := fs.String("shairport", "", "node: shairport-sync binary; enables the Apple Music feed")
 	feedPort := fs.Int("feed-port", 4953, "node: server TCP source port for the feed")
+	followURL := fs.String("follow", "", "hub: Snapcast HTTP URL; groups follow whichever stream starts playing")
 	compose := fs.String("compose", "", "hub: docker-compose.yml of the Snapcast server")
 	force := fs.Bool("force", false, "overwrite an existing config (keeps its token)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	c := config.Config{Role: *role, Listen: *listen}
+	c := config.Config{Role: *role, Listen: *listen, Follow: *followURL}
 	if prev, err := config.Load(*path); err == nil && *force {
 		c.Token = prev.Token
 	} else if _, statErr := os.Stat(*path); statErr == nil {
@@ -129,6 +134,21 @@ func initCmd(args []string) error {
 		return err
 	}
 	fmt.Printf("wrote %s\ntoken: %s\n", *path, c.Token)
+	return nil
+}
+
+func pairCmd(args []string) error {
+	fs := flag.NewFlagSet("pair", flag.ExitOnError)
+	path := configFlag(fs)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		return err
+	}
+	name, _ := os.Hostname()
+	fmt.Println(config.PairingCode(cfg, name))
 	return nil
 }
 
@@ -189,6 +209,10 @@ func runCmd(args []string) error {
 			stop()
 		}
 	}()
+
+	if cfg.Follow != "" {
+		go follow.New(cfg.Follow).Run(ctx)
+	}
 
 	log.Printf("lyricsflowd %s listening on %s (%s)", cfg.Role, cfg.Listen, strings.Join(names(cfg), ", "))
 	mgr.Run(ctx) // returns once every service has exited

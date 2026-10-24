@@ -3,6 +3,7 @@ package config
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,9 @@ type Config struct {
 	Listen   string    `json:"listen"` // bind to the Tailscale address, never 0.0.0.0
 	Token    string    `json:"token"`
 	Services []Service `json:"services"`
+	// Follow is the Snapcast HTTP base URL; when set, groups follow whichever
+	// stream starts playing. Hub only.
+	Follow string `json:"follow,omitempty"`
 }
 
 func DefaultPath() (string, error) {
@@ -97,4 +101,13 @@ func Save(path string, c Config) error {
 		return err
 	}
 	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+const pairingPrefix = "lf1:"
+
+// PairingCode is what the user pastes into the app: this agent's address and
+// token, so no one types either by hand.
+func PairingCode(c Config, name string) string {
+	b, _ := json.Marshal(map[string]string{"n": name, "u": "http://" + c.Listen, "t": c.Token})
+	return pairingPrefix + base64.RawURLEncoding.EncodeToString(b)
 }
