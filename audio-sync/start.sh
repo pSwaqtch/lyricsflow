@@ -25,8 +25,7 @@ say() { printf '\n=== %s ===\n' "$1"; }
 # submit was not enough either: those jobs are scoped LimitLoadToSessionType
 # = Aqua and carry no KeepAlive.
 #
-# This script now just (re)starts those agents. The menubar app
-# ("AudioSync Tray") does the same thing from the GUI.
+# This script now just (re)starts those agents.
 UID_NUM="$(id -u)"
 AGENTS="$HOME/Library/LaunchAgents"
 

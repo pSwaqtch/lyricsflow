@@ -329,7 +329,7 @@ plays the same sample at the same wall-clock moment). The Mac runs the
 Snapcast server with two streams, Spotify (via librespot, a Spotify Connect
 device) and whole-system audio (via BlackHole), and the other machines run
 `snapclient`. It includes start/status scripts, launchd agents for the Mac, a
-scheduled task and tray app for Windows, a menu-bar app for the Mac, the
+scheduled task and tray app for Windows, the
 Snapweb web UI, and a tool that measures the acoustic offset between two
 clients through the Mac microphone. Setup and operation are documented in its own
 README.
@@ -339,7 +339,7 @@ It was developed as a separate project and imported here with `git subtree`.
 controls rooms and speakers, and its *This computer* tab manages the local
 services and migrates them off this checkout
 ([setup, migration, rollback](docs/audio-sync-host-setup.md)). The scripts and
-tray apps stay until those steps are verified on the hardware.
+Windows tray stay until those steps are verified on the hardware.
 
 ---
 

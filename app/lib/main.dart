@@ -18,6 +18,7 @@ import 'audio_sync/ui/devices_screen.dart';
 import 'panels.dart';
 import 'progress_line.dart';
 import 'lyrics_view.dart';
+import 'menu_bar.dart';
 import 'settings.dart';
 import 'settings_screen.dart';
 import 'soft_widgets.dart';
@@ -287,10 +288,23 @@ class _LyricsScreenState extends State<LyricsScreen>
     // keyboard focus, which panel buttons/sliders/tabs take away when clicked.
     HardwareKeyboard.instance.addHandler(_onKey);
     // macOS app menu: Lyrics → Settings… (Cmd+,) is a native menu item, so
-    // the key never reaches Flutter; the runner forwards it here.
+    // the key never reaches Flutter; the runner forwards it here, along with
+    // what the menu bar item asks for.
     if (Platform.isMacOS) {
+      final menuBar = StatusMenuHandler(
+          player: () => _phase == ConnectionPhase.running ? _player : null,
+          together: _together);
       const MethodChannel('lyricsflow/menu').setMethodCallHandler((call) async {
-        if (call.method == 'openSettings') _openSettings();
+        if (call.method == 'openSettings') {
+          _openSettings();
+          return null;
+        }
+        try {
+          return await menuBar.handle(call.method);
+        } on Exception catch (e) {
+          log('menu bar: ${call.method} failed: $e');
+          return null;
+        }
       });
     }
     if (_isDesktop) {
