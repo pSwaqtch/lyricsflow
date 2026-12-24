@@ -15,7 +15,7 @@ locally, tag `v<version>`).
   (**Another device**) or a web page served by the Mac. Paired devices can be removed.
 - Play on this iPhone too: the iPhone app can be one of the speakers, without another app.
 - `app/tool/lyricsflow.dart`: control a sharing Mac from the command line.
-- Menu bar item on the Mac: the song, playback, several speakers, and opening at login.
+- Menu bar item on the Mac: the song, playback, and several speakers.
 - Apple Music queue editing (play next, play last, reorder, remove), and starting your
   playlists and Apple's recommendations.
 - Keep playing: tops up the queue with similar songs from ListenBrainz, or Last.fm with

@@ -1,6 +1,5 @@
 import Cocoa
 import FlutterMacOS
-import ServiceManagement
 
 /// The menu bar item, which keeps the player reachable while its window is closed.
 /// It asks Dart (`menu_bar.dart`) for the current state whenever it opens.
@@ -13,7 +12,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   private lazy var next = item("Next", #selector(sendCommand(_:)), "next")
   private lazy var previous = item("Previous", #selector(sendCommand(_:)), "previous")
   private lazy var speakers = item("Play on Several Speakers", #selector(sendCommand(_:)), "toggleSpeakers")
-  private lazy var login = item("Open at Login", #selector(toggleLogin))
 
   init(channel: FlutterMethodChannel, window: NSWindow) {
     self.channel = channel
@@ -29,7 +27,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
       song, .separator(), playPause, next, previous, .separator(), speakers, .separator(),
       item("Open Lyricsflow", #selector(openWindow)),
     ]
-    if #available(macOS 13.0, *) { menu.addItem(login) }
     menu.addItem(.separator())
     let quit = NSMenuItem(title: "Quit Lyricsflow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
     quit.target = NSApp
@@ -47,7 +44,6 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   }
 
   func menuWillOpen(_ menu: NSMenu) {
-    if #available(macOS 13.0, *) { login.state = SMAppService.mainApp.status == .enabled ? .on : .off }
     channel.invokeMethod("state", arguments: nil) { [weak self] reply in
       if let state = reply as? [String: Any] { self?.show(state) }
     }
@@ -72,18 +68,5 @@ final class StatusMenu: NSObject, NSMenuDelegate {
   @objc func openWindow() {
     NSApp.activate(ignoringOtherApps: true)
     window?.makeKeyAndOrderFront(nil)
-  }
-
-  @objc private func toggleLogin() {
-    guard #available(macOS 13.0, *) else { return }
-    do {
-      if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-      else { try SMAppService.mainApp.register() }
-    } catch {
-      NSApp.activate(ignoringOtherApps: true)
-      NSAlert(error: error).runModal()
-    }
-    // macOS can hold a new login item back until the user allows it.
-    if SMAppService.mainApp.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
   }
 }
