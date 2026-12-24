@@ -19,7 +19,13 @@ import 'spotify_devices.dart';
 
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen(
-      {super.key, required this.backend, required this.sources});
+      {super.key,
+      required this.backend,
+      required this.sources,
+      this.playerSection});
+
+  /// Shown as the first tab when this device has a player of its own.
+  final Widget? playerSection;
   final AudioSyncBackend backend;
   final SourceController sources;
 
@@ -36,8 +42,10 @@ class _DevicesScreenState extends State<DevicesScreen>
       DevicesController(backend: widget.backend, sources: widget.sources);
   late final _host = HostController();
   late final _agents = AgentsController(store: SecureAgentStore());
-  late final _tabs =
-      TabController(length: _host.supported ? 4 : 3, vsync: this);
+  late final _hasPlayer = widget.playerSection != null;
+  late final _tabs = TabController(
+      length: 3 + (_hasPlayer ? 1 : 0) + (_host.supported ? 1 : 0),
+      vsync: this);
   late final AppLifecycleListener _lifecycle;
 
   @override
@@ -127,7 +135,9 @@ class _DevicesScreenState extends State<DevicesScreen>
                       TabBar(
                           controller: _tabs,
                           dividerColor: Colors.white12,
+                          isScrollable: constraints.maxWidth < _compactWidth,
                           tabs: [
+                            if (_hasPlayer) const Tab(text: 'This player'),
                             const Tab(text: 'Rooms'),
                             const Tab(text: 'My devices'),
                             const Tab(text: 'Spotify devices'),
@@ -154,6 +164,7 @@ class _DevicesScreenState extends State<DevicesScreen>
                               padding:
                                   EdgeInsets.symmetric(horizontal: padding),
                               child: TabBarView(controller: _tabs, children: [
+                                if (_hasPlayer) widget.playerSection!,
                                 _rooms(),
                                 AgentsSection(controller: _agents),
                                 SpotifyDevices(controller: _controller),
@@ -193,7 +204,7 @@ class _DevicesScreenState extends State<DevicesScreen>
                 key: ValueKey(group.id),
                 group: group,
                 controller: _controller,
-                onPairReceiver: () => _tabs.animateTo(2))),
+                onPairReceiver: () => _tabs.animateTo(_hasPlayer ? 3 : 2))),
         SliverList.builder(
             itemCount: group.receivers.length,
             itemBuilder: (_, index) => ReceiverControls(

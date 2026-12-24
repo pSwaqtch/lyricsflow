@@ -126,7 +126,7 @@ class NativeMusicClient implements MusicClient {
 }
 
 class AppleMusicClient extends NativeMusicClient
-    implements QueueClient, SearchClient {
+    implements QueueClient, SearchClient, QueueEditClient, LibraryClient {
   AppleMusicClient({super.channel, super.supported, super.commandTimeout})
       : super(source: MusicSource.appleMusic);
 
@@ -140,7 +140,8 @@ class AppleMusicClient extends NativeMusicClient
           title: song['title'] as String,
           artist: song['artist'] as String,
           durationMs: (song['durationMs'] as num).round(),
-          imageUrl: song['artUrl'] as String?);
+          imageUrl: song['artUrl'] as String?,
+          queueId: song['queueId'] as String?);
     }).toList(growable: false);
   }
 
@@ -161,6 +162,34 @@ class AppleMusicClient extends NativeMusicClient
   @override
   Future<void> playTrack(String trackUri, {String? contextUri}) =>
       invoke<void>('playTrack', {'uri': trackUri});
+
+  @override
+  Future<void> enqueue(String trackUri, {bool next = false}) =>
+      invoke<void>('enqueue', {'uri': trackUri, 'next': next});
+  @override
+  Future<void> dequeue(String queueId) =>
+      invoke<void>('dequeue', {'queueId': queueId});
+  @override
+  Future<void> move(String queueId, {String? before}) => invoke<void>(
+      'move', {'queueId': queueId, if (before != null) 'before': before});
+
+  @override
+  Future<List<MusicCollection>> collections() async {
+    final data = await invoke<List<Object?>>('collections') ?? const [];
+    return [
+      for (final entry in data.cast<Map<Object?, Object?>>())
+        MusicCollection(
+            id: entry['id'] as String,
+            title: entry['title'] as String,
+            section: entry['section'] as String,
+            subtitle: entry['subtitle'] as String?,
+            imageUrl: entry['artUrl'] as String?)
+    ];
+  }
+
+  @override
+  Future<void> playCollection(String id) =>
+      invoke<void>('playCollection', {'id': id});
 }
 
 class MacMusicAppClient extends NativeMusicClient implements VolumeClient {

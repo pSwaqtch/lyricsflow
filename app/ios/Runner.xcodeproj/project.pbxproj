@@ -474,7 +474,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				DEVELOPMENT_TEAM = T6LSNGC4G7;
+				DEVELOPMENT_TEAM = 8BV78P6RQ7;
 				CODE_SIGN_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.krupalvirani.lyricsflow;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -660,7 +660,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				DEVELOPMENT_TEAM = T6LSNGC4G7;
+				DEVELOPMENT_TEAM = 8BV78P6RQ7;
 				CODE_SIGN_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.krupalvirani.lyricsflow;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -684,7 +684,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				DEVELOPMENT_TEAM = T6LSNGC4G7;
+				DEVELOPMENT_TEAM = 8BV78P6RQ7;
 				CODE_SIGN_STYLE = Automatic;
 				PRODUCT_BUNDLE_IDENTIFIER = com.krupalvirani.lyricsflow;
 				PRODUCT_NAME = "$(TARGET_NAME)";

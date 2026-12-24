@@ -11,6 +11,17 @@ locally, tag `v<version>`).
 ## [Unreleased]
 
 ### Added
+- Control the Mac's music from another device: pair with a code, then use the app
+  (**Another device**) or a web page served by the Mac. Paired devices can be removed.
+- Play on this iPhone too: the iPhone app can be one of the speakers, without another app.
+- `app/tool/lyricsflow.dart`: control a sharing Mac from the command line.
+- Menu bar item on the Mac: the song, playback, and several speakers.
+- Apple Music queue editing (play next, play last, reorder, remove), and starting your
+  playlists and Apple's recommendations.
+- Keep playing: tops up the queue with similar songs from ListenBrainz, or Last.fm with
+  your own API key.
+- Play on several speakers: sends everything the Mac plays to Snapcast speakers in
+  sync, without BlackHole. Needs macOS 14.4 and `brew install snapcast`.
 - Devices / Rooms backend: persistent Snapcast control, authoritative room state,
   reconnects, confirmed receiver volume/mute/latency and group stream commands,
   Spotify device discovery and verified transfer using the existing PKCE login.
@@ -31,6 +42,7 @@ locally, tag `v<version>`).
 - Apple Music setup/verification guide and the audio-sync integration TODO.
 
 ### Changed
+- Closing the Mac window keeps the music, speakers and sharing going; Quit ends them.
 - The macOS app is no longer sandboxed (needed to manage audio services);
   existing preferences are imported once. Mac distribution is direct download.
 - Playback polling and lyric timing moved into `PlaybackController`; resume and

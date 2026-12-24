@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Lyricsflow connects to your audio server to show rooms and control their speakers.</string>
+	<string>Lyricsflow finds and controls your other devices and speakers on this network.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Lyricsflow plays Apple Music and reads track information to display synchronized lyrics.</string>
 	<key>UIBackgroundModes</key>
@@ -71,6 +71,10 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_lyricsflow._tcp</string>
 	</array>
 </dict>
 </plist>

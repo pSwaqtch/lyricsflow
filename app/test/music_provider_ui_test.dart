@@ -9,6 +9,8 @@ import 'package:lyricsflow/playback/models.dart';
 import 'package:lyricsflow/playback/music_client.dart';
 import 'package:lyricsflow/playback/provider_picker.dart';
 
+import 'support/remote_fakes.dart';
+
 class _SearchClient implements SearchClient {
   String? query, played;
   Completer<void>? playCompletion;
@@ -149,6 +151,39 @@ void main() {
     await tester.tap(find.byTooltip('Search'));
     await tester.pumpAndSettle();
     expect(find.text('A song'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('joining another device needs no Apple platform', (tester) async {
+    MusicSource? selected;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: ProviderPicker(
+                selected: MusicSource.spotify,
+                appleMusicAvailable: false,
+                onChanged: (source) => selected = source))));
+    await tester.tap(find.text(MusicSource.remote.label));
+    expect(selected, MusicSource.remote);
+  });
+
+  testWidgets('songs can be queued and playlists started from the dialog',
+      (tester) async {
+    final player = QueuePlayer()
+      ..onSearch = (_) => [track('7', 'Found', 'Artist')];
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(body: CatalogSearch(client: player, onPlayed: () {}))));
+    await tester.pumpAndSettle();
+    expect(find.text('Your playlists'), findsOneWidget);
+    expect(find.text('Evening'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'found');
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Add to queue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Play next'));
+    await tester.pumpAndSettle();
+    expect(player.calls, ['enqueue 7 next']);
+    expect(find.byIcon(Icons.check), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

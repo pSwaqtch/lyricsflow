@@ -65,8 +65,7 @@ Verify everything came up:
 ```
 
 The Mac side runs as two **LaunchAgents**, so audio survives quitting
-Terminal.app and comes back at login. `./start.sh` (re)starts them; the
-menubar app does the same from the GUI.
+Terminal.app and comes back at login. `./start.sh` (re)starts them.
 
 Getting this right took three attempts, and the reasons are worth recording:
 
@@ -113,71 +112,6 @@ launchctl bootout gui/$(id -u)/com.audiosync.server
 Logs are opt-in: `/tmp/snapserver.log` and `/tmp/snapclient.log`, nothing
 printed after the script exits. `tail -f /tmp/snapserver.log` to watch.
 
-## Menubar app (Mac)
-
-`AudioSync Tray` in `/Applications`, built from `tray/AudioSyncTray.swift`.
-It drives the two LaunchAgents rather than owning snapserver itself, so
-KeepAlive and start-at-login keep working — the same arrangement as the ROG's
-tray and its scheduled task.
-
-| Menu item | Icon | What it does |
-|---|---|---|
-| *(status line)* | `speaker.wave.2` / `speaker.slash` | Current state in words |
-| Restart | `arrow.clockwise` | `launchctl kickstart -k` on both agents |
-| Start | `play.fill` | Bootstraps both agents if unloaded |
-| Stop audio (unload agents) | `stop.fill` | `launchctl bootout` both — stays stopped |
-| Open Snapweb | `globe` | <http://z-mac.local:1780> |
-| View server / client log | `doc.text` / `doc.plaintext` | Opens the `/tmp` logs |
-| Quit tray | `xmark.circle` | Closes the menubar app only; audio keeps playing |
-
-Icons are SF Symbols **rasterised into ordinary bitmaps**, then marked as
-template images so they stay monochrome and follow light/dark mode.
-
-The rasterising step is not cosmetic. An `NSImage` straight from
-`systemSymbolName` is allocated **zero layout width** in an `NSMenu` here: the
-item renders with no icon and no gap, whatever the template flag or point
-size. Drawing it into a plain `NSImage` first gives it real width. Measured on
-this machine, as menu width with icons minus the same menu without:
-
-| Image | Width delta |
-|---|---|
-| SF Symbol, `isTemplate = true` | `0.0` |
-| SF Symbol, `isTemplate = false` | `0.0` |
-| SF Symbol at 16/32pt | `0.0` |
-| Plain bitmap | `24.0` |
-| **SF Symbol rasterised** | **`22.0`** |
-
-A zero delta means macOS is not laying the image out at all, so this is worth
-measuring rather than eyeballing — the code looks correct either way.
-
-The icon is monochrome — the glyph shape carries the state, so it reads the
-same in light and dark mode:
-
-| Glyph | Meaning |
-|---|---|
-| `●` | Server and client both up |
-| `◐` | Only one of them up |
-| `○` | Neither running |
-
-The menu's first line spells the same state out in words. It re-checks every
-10s and on menu open.
-
-Stop uses `bootout` rather than a kill because `KeepAlive` would immediately
-respawn anything merely killed.
-
-It runs at login via System Events login items. To rebuild after an edit:
-
-```sh
-swiftc -O -target arm64-apple-macos26.0 -o tray/AudioSyncTray tray/AudioSyncTray.swift
-cp tray/AudioSyncTray "/Applications/AudioSync Tray.app/Contents/MacOS/AudioSyncTray"
-codesign --force --deep --sign - "/Applications/AudioSync Tray.app"
-```
-
-The explicit `-target` matters. The toolchain defaults to a macOS newer than
-the one running here, and the bundle then fails to launch with `-10825`; set
-it to the running system's version (`26.0`), not lower. `LSMinimumSystemVersion`
-in the bundle's `Info.plist` should match.
-
 ## Topology
 
 ```
@@ -212,7 +146,7 @@ and doing that silences the Mac's own speakers (see
 
 | Device  | Role            | Address        | Autostart | Status |
 |---------|-----------------|----------------|-----------|--------|
-| Mac     | server + client | `z-mac.local`  | Yes (agents)| Working — menubar app, see [Menubar app](#menubar-app-mac) |
+| Mac     | server + client | `z-mac.local`  | Yes (agents)| Working |
 | ROG     | client          | 192.168.1.10   | Yes (task)| Working — tray control, see [Snapclient tray](#snapclient-tray-rog) |
 | Android | client          | DHCP (WiFi)    | No        | Snapdroid — see [Android setup](#android-setup) |
 
@@ -732,8 +666,8 @@ does not change how the task launches the client.
 | Right-click → Exit tray | X | Closes the tray only — snapclient keeps playing |
 
 Menu icons are drawn in code with `System.Drawing`, for the same reason as the
-tray icons: nothing to ship alongside the script. Unlike the Mac's menubar app
-these stay **colour-coded** (green start, red stop), since Windows menus have
+tray icons: nothing to ship alongside the script. They
+are **colour-coded** (green start, red stop), since Windows menus have
 no light/dark template convention to respect.
 
 Worth checking after any change, because a menu item with a broken image

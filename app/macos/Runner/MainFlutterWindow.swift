@@ -3,8 +3,9 @@ import FlutterMacOS
 import window_manager
 
 class MainFlutterWindow: NSWindow {
-  /// App-menu actions forwarded to Dart (see `macos_menu.dart`).
+  /// App-menu actions forwarded to Dart (see `main.dart`).
   private var menuChannel: FlutterMethodChannel?
+  private(set) var statusMenu: StatusMenu?
 
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
@@ -14,9 +15,13 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
-    menuChannel = FlutterMethodChannel(
+    let channel = FlutterMethodChannel(
       name: "lyricsflow/menu",
       binaryMessenger: flutterViewController.engine.binaryMessenger)
+    menuChannel = channel
+    statusMenu = StatusMenu(channel: channel, window: self)
+    // Closing only hides it: the player goes on, and the menu bar item reopens it.
+    isReleasedWhenClosed = false
     hookSettingsMenuItem()
 
     super.awakeFromNib()
@@ -41,6 +46,7 @@ class MainFlutterWindow: NSWindow {
   }
 
   @objc private func openSettings(_ sender: Any?) {
+    statusMenu?.openWindow()
     menuChannel?.invokeMethod("openSettings", arguments: nil)
   }
 }

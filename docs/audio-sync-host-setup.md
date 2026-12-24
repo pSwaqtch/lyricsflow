@@ -81,5 +81,5 @@ Not yet run. Record results here.
 - [ ] Windows: migrate; kill `snapclient.exe` and confirm it returns within
       seconds; Stop keeps it stopped; reboot and confirm it starts at logon.
 - [ ] Both: *Restore previous setup* returns to the standalone services.
-- [ ] Then remove the Mac menu-bar app and Windows tray, and stop using the
+- [ ] Then remove the Windows tray, and stop using the
       standalone `/Volumes/Power/projects/audio-sync` checkout.

@@ -367,10 +367,15 @@ class PlaybackController extends ChangeNotifier {
 
   Future<void> _playback(Future<void> Function() action) => canControl
       ? _control(action)
-      : _control(() async => throw MusicControlException(sources.source ==
-              MusicSource.spotify
-          ? 'Playback control needs Spotify Premium.'
-          : 'An Apple Music subscription is required for catalog playback.'));
+      : _control(
+          () async => throw MusicControlException(switch (sources.source) {
+                MusicSource.spotify =>
+                  'Playback control needs Spotify Premium.',
+                MusicSource.remote =>
+                  'The other device’s music account does not allow control.',
+                _ =>
+                  'An Apple Music subscription is required for catalog playback.',
+              }));
 
   void playPause() => _playback(
       () => (_now?.isPlaying ?? false) ? _player.pause() : _player.play());
@@ -446,6 +451,30 @@ class PlaybackController extends ChangeNotifier {
     final player = _player;
     if (player is QueueClient) {
       _playFromList(() => (player as QueueClient).skip(i + 1));
+    }
+  }
+
+  bool get canEditQueue => _player is QueueEditClient;
+
+  void removeUpNext(int i) {
+    final id = _upNext[i].queueId;
+    if (id != null) _editQueue((queue) => queue.dequeue(id));
+  }
+
+  /// Moves an upcoming song one place earlier or later.
+  void moveUpNext(int i, {required bool earlier}) {
+    final id = _upNext[i].queueId, target = earlier ? i - 1 : i + 2;
+    if (id == null || target < 0 || (!earlier && i + 1 >= _upNext.length)) {
+      return;
+    }
+    final before = target < _upNext.length ? _upNext[target].queueId : null;
+    _editQueue((queue) => queue.move(id, before: before));
+  }
+
+  void _editQueue(Future<void> Function(QueueEditClient) edit) {
+    final player = _player;
+    if (player is QueueEditClient) {
+      _playFromList(() => edit(player as QueueEditClient));
     }
   }
 
