@@ -220,6 +220,7 @@ class _LyricsScreenState extends State<LyricsScreen>
           discovery: BonjourDiscovery(),
           systemVolume: SystemVolume(),
           onActive: _setHostActivity,
+          speakers: (on) => _together!.control(on),
           log: log)
       : null;
   late final TogetherController? _together = _ownsServices && Platform.isMacOS

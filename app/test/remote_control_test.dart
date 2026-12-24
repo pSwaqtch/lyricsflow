@@ -22,6 +22,7 @@ void main() {
   late NoDiscovery discovery;
   MusicClient? player;
   var delay = 0;
+  final speakerCalls = <bool?>[];
   var now = DateTime(2026);
 
   int port() => Uri.parse(host.webAddresses.first).port;
@@ -50,6 +51,10 @@ void main() {
         port: 0,
         name: 'Mac',
         clock: () => now,
+        speakers: (on) async {
+          speakerCalls.add(on);
+          return {'phase': 'on'};
+        },
         fetchLyrics: (_) async => const []);
     await host.setEnabled(true);
     store = MemoryHostStore();
@@ -175,6 +180,23 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect((await moved.nowPlaying())!.id, 'a');
     expect(moved.problem.value, isNull);
+  });
+
+  test('several speakers can be switched by paired devices only', () async {
+    Future<http.Response> call(String token, Object? on) =>
+        http.post(at(callPath),
+            headers: {'Authorization': 'Bearer $token'},
+            body: jsonEncode({'method': 'speakers', 'on': on}));
+    speakerCalls.clear();
+    expect((await call('wrong', true)).statusCode, 401);
+    expect(speakerCalls, isEmpty);
+    await join();
+    final token = (await store.load())!.token;
+    expect(jsonDecode((await call(token, true)).body), {
+      'result': {'phase': 'on'}
+    });
+    await call(token, null);
+    expect(speakerCalls, [true, null]);
   });
 
   test('bad requests are refused without failing', () async {

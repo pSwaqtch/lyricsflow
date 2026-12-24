@@ -13,6 +13,7 @@ locally, tag `v<version>`).
 ### Added
 - Control the Mac's music from another device: pair with a code, then use the app
   (**Another device**) or a web page served by the Mac. Paired devices can be removed.
+- `app/tool/lyricsflow.dart`: control a sharing Mac from the command line.
 - Apple Music queue editing (play next, play last, reorder, remove), and starting your
   playlists and Apple's recommendations.
 - Keep playing: tops up the queue with similar songs from ListenBrainz, or Last.fm with

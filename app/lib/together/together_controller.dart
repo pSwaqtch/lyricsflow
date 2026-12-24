@@ -228,7 +228,7 @@ class TogetherController extends ChangeNotifier {
           ],
           'snapclient');
       await _rememberServices();
-      await _startCapture(speaker.pid);
+      await _startCapture(speaker.pid, rate);
       _addresses = [
         for (final i
             in await NetworkInterface.list(type: InternetAddressType.IPv4))
@@ -255,17 +255,41 @@ class TogetherController extends ChangeNotifier {
     _set(TogetherPhase.off, reason);
   }
 
-  /// The Mac's speaker must have opened its output before it can be excluded.
-  Future<void> _startCapture(int pid) async {
+  /// For paired devices: switches the mode when [on] is given, then reports it.
+  Future<Map<String, Object?>> control(bool? on) async {
+    if (on == true) await start();
+    if (on == false) await stop();
+    return {
+      'phase': _phase.name,
+      'message': _message,
+      'speakers': _speakers,
+      'addresses': _addresses,
+    };
+  }
+
+  /// The Mac's speaker must have opened its output before it can be excluded,
+  /// which it does only once sound arrives.
+  Future<void> _startCapture(int pid, int rate) async {
     final deadline = DateTime.now().add(_readyTimeout);
     while (true) {
+      await _sendSilence(rate);
       try {
         return await _capture.start(excludePid: pid, port: _sourcePort);
       } on TogetherFailure {
         if (DateTime.now().isAfter(deadline)) rethrow;
-        await Future<void>.delayed(const Duration(milliseconds: 400));
       }
     }
+  }
+
+  /// Returns after it has played out, so that it doesn't delay what follows.
+  static Future<void> _sendSilence(int rate) async {
+    const length = Duration(milliseconds: 300);
+    final socket = await Socket.connect('127.0.0.1', _sourcePort);
+    socket.add(Uint8List(rate * length.inMilliseconds ~/ 1000 * 4));
+    await socket.flush();
+    await socket.close();
+    socket.destroy();
+    await Future<void>.delayed(length * 2);
   }
 
   Future<Process> _spawn(String path, List<String> args, String name) async {
@@ -367,10 +391,15 @@ class TogetherController extends ChangeNotifier {
   }
 
   Future<void> _checkSpeakers() async {
+    // Snapserver answers a second request on the same connection wrongly.
+    final request = http.Request(
+        'POST', Uri.parse('http://127.0.0.1:$_httpPort/jsonrpc'))
+      ..persistentConnection = false
+      ..body =
+          jsonEncode({'id': 1, 'jsonrpc': '2.0', 'method': 'Server.GetStatus'});
     final response = await _http
-        .post(Uri.parse('http://127.0.0.1:$_httpPort/jsonrpc'),
-            body: jsonEncode(
-                {'id': 1, 'jsonrpc': '2.0', 'method': 'Server.GetStatus'}))
+        .send(request)
+        .then(http.Response.fromStream)
         .timeout(const Duration(seconds: 3));
     final found = extraSpeakers(jsonDecode(utf8.decode(response.bodyBytes)));
     if (!listEquals(found, _speakers)) {

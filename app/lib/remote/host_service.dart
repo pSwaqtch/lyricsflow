@@ -36,6 +36,7 @@ class HostService extends ChangeNotifier {
     this.port = remotePort,
     this.systemVolume,
     this.onActive,
+    this.speakers,
     Future<List<LyricsOption>> Function(NowPlaying)? fetchLyrics,
     String? name,
     DateTime Function()? clock,
@@ -64,6 +65,10 @@ class HostService extends ChangeNotifier {
 
   /// Told when sharing starts and stops, to keep the app responsive meanwhile.
   final void Function(bool active)? onActive;
+
+  /// Turns playing on several speakers on or off (null leaves it), and
+  /// reports how it is going.
+  final Future<Map<String, Object?>> Function(bool? on)? speakers;
   final String name;
   final int port;
   final DateTime Function() _clock;
@@ -352,6 +357,11 @@ class HostService extends ChangeNotifier {
           for (final c in await _as<LibraryClient>('Browsing').collections())
             collectionToJson(c)
         ];
+      case 'speakers':
+        final control = speakers ??
+            (throw const MusicControlException(
+                'This host can’t play on several speakers.'));
+        return control(args['on'] == null ? null : jsonBool(args['on']));
     }
     await _command(method, args);
     _snapshot = null; // the next read must see the effect
