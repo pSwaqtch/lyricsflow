@@ -9,6 +9,50 @@ import Flutter
 @MainActor
 public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPlugin {
     private var sessions: [String: any PlaybackSession] = [:]
+    #if os(macOS)
+    private var capture: Any? // SystemAudioCapture; stored untyped for macOS 12
+    private var activity: NSObjectProtocol?
+
+    /// Host duties that belong to the Mac rather than to one player. Nil means not handled here.
+    private func hostCall(_ call: FlutterMethodCall) throws -> Any?? {
+        let arguments = call.arguments as? [String: Any] ?? [:]
+        switch call.method {
+        case "hostActivity":
+            // Keeps timers and the control server responsive while the window is hidden.
+            if arguments["active"] as? Bool == true {
+                if activity == nil {
+                    activity = ProcessInfo.processInfo.beginActivity(
+                        options: .userInitiatedAllowingIdleSystemSleep, reason: "Sharing playback controls")
+                }
+            } else if let current = activity {
+                ProcessInfo.processInfo.endActivity(current)
+                activity = nil
+            }
+            return .some(nil)
+        case "captureRate":
+            guard #available(macOS 14.4, *) else { throw CaptureFailure.unsupported }
+            return try defaultOutputSampleRate()
+        case "captureStart":
+            guard #available(macOS 14.4, *) else { throw CaptureFailure.unsupported }
+            guard let pid = arguments["excludePid"] as? Int, let port = arguments["port"] as? Int,
+                  let checkedPort = UInt16(exactly: port) else { throw PlaybackFailure.invalidArgument }
+            let session = capture as? SystemAudioCapture ?? SystemAudioCapture()
+            capture = session
+            try session.start(excluding: pid_t(pid), port: checkedPort)
+            return .some(nil)
+        case "captureStatus":
+            guard #available(macOS 14.4, *), let session = capture as? SystemAudioCapture else {
+                return ["running": false, "heard": false]
+            }
+            return session.status()
+        case "captureStop":
+            if #available(macOS 14.4, *) { (capture as? SystemAudioCapture)?.stop() }
+            capture = nil
+            return .some(nil)
+        default: return .none
+        }
+    }
+    #endif
 
     public nonisolated static func register(with registrar: FlutterPluginRegistrar) {
         // Flutter registers plugins on the main thread through a nonisolated generated function.
@@ -40,6 +84,17 @@ public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPl
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+        #if os(macOS)
+        do {
+            if let handled = try hostCall(call) {
+                result(handled)
+                return
+            }
+        } catch {
+            result(FlutterError(code: "host_error", message: error.localizedDescription, details: nil))
+            return
+        }
+        #endif
         guard let arguments = call.arguments as? [String: Any], let mode = arguments["mode"] as? String else {
             result(FlutterError(code: "invalid_argument", message: "Missing Apple Music playback mode.", details: nil))
             return

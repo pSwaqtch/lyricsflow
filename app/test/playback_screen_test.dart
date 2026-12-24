@@ -11,7 +11,10 @@ import 'package:lyricsflow/panels.dart';
 import 'package:lyricsflow/playback/music_client.dart';
 import 'package:lyricsflow/settings.dart';
 import 'package:lyricsflow/spotify.dart';
+import 'package:lyricsflow/remote/remote_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/remote_fakes.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -63,6 +66,8 @@ void main() {
               AppleMusicClient(channel: channel, supported: true),
           MusicSource.musicApp:
               MacMusicAppClient(channel: channel, supported: true),
+          MusicSource.remote:
+              RemoteClient(store: MemoryHostStore(), discovery: NoDiscovery()),
         }))));
     await tester.pumpAndSettle();
   }

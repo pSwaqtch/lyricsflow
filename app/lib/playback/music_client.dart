@@ -6,11 +6,17 @@ import 'models.dart';
 enum MusicSource {
   spotify('Spotify'),
   appleMusic('Apple Music · Lyricsflow player'),
-  musicApp('Apple Music · Music app');
+  musicApp('Apple Music · Music app'),
+  remote('Another device');
 
   const MusicSource(this.label);
   final String label;
-  String get serviceName => this == spotify ? 'Spotify' : 'Apple Music';
+  bool get isAppleMusic => this == appleMusic || this == musicApp;
+  String get serviceName => switch (this) {
+        spotify => 'Spotify',
+        remote => 'the other device',
+        _ => 'Apple Music',
+      };
 }
 
 abstract interface class MusicClient {
@@ -39,6 +45,21 @@ abstract interface class QueueClient {
 abstract interface class SearchClient {
   Future<List<TrackSummary>> search(String query);
   Future<void> playTrack(String trackUri, {String? contextUri});
+}
+
+/// Changes the upcoming songs, addressed by [TrackSummary.queueId].
+abstract interface class QueueEditClient {
+  Future<void> enqueue(String trackUri, {bool next = false});
+  Future<void> dequeue(String queueId);
+
+  /// Places a song before another upcoming one, or last without [before].
+  Future<void> move(String queueId, {String? before});
+}
+
+/// Playlists and albums the user can start as a whole.
+abstract interface class LibraryClient {
+  Future<List<MusicCollection>> collections();
+  Future<void> playCollection(String id);
 }
 
 abstract interface class FavoritesClient {

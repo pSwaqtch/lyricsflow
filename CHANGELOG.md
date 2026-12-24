@@ -11,6 +11,14 @@ locally, tag `v<version>`).
 ## [Unreleased]
 
 ### Added
+- Control the Mac's music from another device: pair with a code, then use the app
+  (**Another device**) or a web page served by the Mac. Paired devices can be removed.
+- Apple Music queue editing (play next, play last, reorder, remove), and starting your
+  playlists and Apple's recommendations.
+- Keep playing: tops up the queue with similar songs from ListenBrainz, or Last.fm with
+  your own API key.
+- Play on several speakers: sends everything the Mac plays to Snapcast speakers in
+  sync, without BlackHole. Needs macOS 14.4 and `brew install snapcast`.
 - Devices / Rooms backend: persistent Snapcast control, authoritative room state,
   reconnects, confirmed receiver volume/mute/latency and group stream commands,
   Spotify device discovery and verified transfer using the existing PKCE login.

@@ -29,18 +29,23 @@ class ProviderPicker extends StatelessWidget {
                 selected: selected == source,
                 onSelected: busy ||
                         onChanged == null ||
-                        (source != MusicSource.spotify && !appleMusicAvailable)
+                        (source.isAppleMusic && !appleMusicAvailable)
                     ? null
                     : (_) => onChanged!(source),
               ),
           ]),
           const SizedBox(height: 10),
           Text(
-              selected == MusicSource.musicApp
-                  ? 'Follows the Music app on this device. Start a song there.'
-                  : selected == MusicSource.appleMusic
-                      ? 'Play Apple Music here. Requires macOS 14+ or iOS 15+.'
-                      : 'Follows playback on your active Spotify device.',
+              switch (selected) {
+                MusicSource.musicApp =>
+                  'Follows the Music app on this device. Start a song there.',
+                MusicSource.appleMusic =>
+                  'Play Apple Music here. Requires macOS 14+ or iOS 15+.',
+                MusicSource.spotify =>
+                  'Follows playback on your active Spotify device.',
+                MusicSource.remote =>
+                  'Controls music playing on another device on this network.',
+              },
               style: const TextStyle(color: Colors.white54, fontSize: 12)),
           if (!appleMusicAvailable)
             const Padding(

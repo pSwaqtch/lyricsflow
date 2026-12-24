@@ -29,6 +29,21 @@ class NowPlaying {
   final String? deviceId;
   final ElapsedMilliseconds _elapsed;
 
+  /// The same reading with a volume the player itself doesn't report.
+  NowPlaying withVolume(int? percent) => NowPlaying(
+      id: id,
+      title: title,
+      artist: artist,
+      album: album,
+      durationMs: durationMs,
+      progressMs: progressMs,
+      isPlaying: isPlaying,
+      artUrl: artUrl,
+      coverUrl: coverUrl,
+      volumePercent: percent,
+      deviceId: deviceId,
+      elapsedMilliseconds: _elapsed);
+
   /// When polls keep failing, stop extrapolating instead of running ahead of
   /// the last known playback state indefinitely.
   static const maxExtrapolationMs = 8000;
@@ -62,10 +77,12 @@ class TrackSummary {
       required this.artist,
       required this.durationMs,
       this.imageUrl,
-      this.contextUri});
+      this.contextUri,
+      this.queueId});
 
   TrackSummary.fromJson(Map<String, dynamic> t, {this.contextUri})
-      : uri = t['uri'] as String? ?? '',
+      : queueId = null,
+        uri = t['uri'] as String? ?? '',
         title = t['name'] as String? ?? '',
         artist = ((t['artists'] as List?) ?? const [])
             .whereType<Map<String, dynamic>>()
@@ -78,10 +95,24 @@ class TrackSummary {
   final String? imageUrl, contextUri;
   final int durationMs;
 
+  /// Identifies this entry in an editable queue; null elsewhere.
+  final String? queueId;
+
   static String? _smallestImage(Map<String, dynamic> t) {
     final images = ((t['album'] as Map?)?['images'] as List?) ?? const [];
     return images.isEmpty ? null : (images.last as Map)['url'] as String?;
   }
+}
+
+class MusicCollection {
+  const MusicCollection(
+      {required this.id,
+      required this.title,
+      required this.section,
+      this.subtitle,
+      this.imageUrl});
+  final String id, title, section;
+  final String? subtitle, imageUrl;
 }
 
 class MusicAccount {

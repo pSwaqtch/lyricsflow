@@ -647,9 +647,10 @@ class _NowPlayingPanelState extends State<NowPlayingPanel> {
 
 /// Compact row for a queued / recently played track.
 class _TrackRow extends StatelessWidget {
-  const _TrackRow({required this.track, this.onTap});
+  const _TrackRow({required this.track, this.onTap, this.menu});
   final TrackSummary track;
   final VoidCallback? onTap;
+  final Widget? menu;
 
   @override
   Widget build(BuildContext context) =>
@@ -708,6 +709,7 @@ class _TrackRow extends StatelessWidget {
                 ],
               ),
             ),
+            if (menu != null) menu!,
           ],
         ),
       );
@@ -727,8 +729,13 @@ class RightPanel extends StatefulWidget {
     required this.recent,
     required this.onPlayUpNext,
     required this.onPlayRecent,
+    this.onRemoveUpNext,
+    this.onMoveUpNext,
   });
 
+  /// Null when the source's queue can't be edited.
+  final ValueChanged<int>? onRemoveUpNext;
+  final void Function(int index, {required bool earlier})? onMoveUpNext;
   final List<LyricsOption> options;
   final int selected;
   final bool loading;
@@ -782,6 +789,8 @@ class _RightPanelState extends State<RightPanel> {
           tracks: widget.upNext,
           empty: 'Your queue is empty.',
           onTap: widget.onPlayUpNext,
+          onRemove: widget.onRemoveUpNext,
+          onMove: widget.onMoveUpNext,
           padding: pad,
         ),
       RightTab.recent => _TrackList(
@@ -931,12 +940,38 @@ class _TrackList extends StatelessWidget {
     required this.empty,
     required this.onTap,
     required this.padding,
+    this.onRemove,
+    this.onMove,
   });
 
+  final ValueChanged<int>? onRemove;
+  final void Function(int index, {required bool earlier})? onMove;
   final List<TrackSummary> tracks;
   final String empty;
   final ValueChanged<int> onTap;
   final EdgeInsets padding;
+
+  Widget? _menu(int i) {
+    if (onRemove == null || onMove == null || tracks[i].queueId == null) {
+      return null;
+    }
+    return PopupMenuButton<VoidCallback>(
+      tooltip: 'Change queue',
+      icon: const Icon(Icons.more_vert, color: Colors.white54, size: 20),
+      onSelected: (action) => action(),
+      itemBuilder: (_) => [
+        if (i > 0)
+          PopupMenuItem(
+              value: () => onMove!(i, earlier: true),
+              child: const Text('Play earlier')),
+        if (i + 1 < tracks.length)
+          PopupMenuItem(
+              value: () => onMove!(i, earlier: false),
+              child: const Text('Play later')),
+        PopupMenuItem(value: () => onRemove!(i), child: const Text('Remove')),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -954,7 +989,7 @@ class _TrackList extends StatelessWidget {
         padding: padding,
         children: [
           for (var i = 0; i < tracks.length; i++)
-            _TrackRow(track: tracks[i], onTap: () => onTap(i)),
+            _TrackRow(track: tracks[i], onTap: () => onTap(i), menu: _menu(i)),
         ],
       ),
     );

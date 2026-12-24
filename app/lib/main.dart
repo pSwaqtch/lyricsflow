@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lyricsflow_musickit/lyricsflow_musickit.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -27,6 +29,15 @@ import 'playback/playback_controller.dart';
 import 'playback/music_client.dart';
 import 'playback/provider_picker.dart';
 import 'playback/source_controller.dart';
+import 'remote/discovery.dart';
+import 'remote/host_service.dart';
+import 'remote/remote_client.dart';
+import 'remote/remote_store.dart';
+import 'remote/system_volume.dart';
+import 'remote/ui/join_host.dart';
+import 'remote/ui/player_section.dart';
+import 'suggestions/autoplay.dart';
+import 'together/together_controller.dart';
 
 final _isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
@@ -161,6 +172,8 @@ class _LyricsScreenState extends State<LyricsScreen>
         MusicSource.spotify: SpotifyClient(),
         MusicSource.appleMusic: AppleMusicClient(),
         MusicSource.musicApp: createMusicAppClient(),
+        MusicSource.remote: RemoteClient(
+            store: SecureJoinedHostStore(), discovery: BonjourDiscovery()),
       };
   late final _sources = SourceController(clients: _clients, log: log);
   late final AudioSyncBackend? _audioSync = _clients[MusicSource.spotify]
@@ -183,7 +196,60 @@ class _LyricsScreenState extends State<LyricsScreen>
       sources: _sources,
       settings: () => widget.settings.value,
       log: log,
-      outputDelayMs: (deviceId) => _audioSync?.lyricDelayMs(deviceId) ?? 0);
+      outputDelayMs: _outputDelayMs);
+
+  /// How far the sound being heard lags behind the player.
+  int _outputDelayMs(String? deviceId) {
+    if (_player case final RemoteClient remote) return remote.outputDelayMs;
+    if (_together?.active ?? false) return _together!.lyricDelayMs;
+    return _audioSync?.lyricDelayMs(deviceId) ?? 0;
+  }
+
+  /// This device's own connected player; a joined device is never re-shared.
+  MusicClient? get _localPlayer =>
+      _phase == ConnectionPhase.running && _source != MusicSource.remote
+          ? _player
+          : null;
+
+  /// Tests inject clients and must not open ports or start services.
+  late final bool _ownsServices = widget.clients == null;
+  late final HostService? _host = _ownsServices && Platform.isMacOS
+      ? HostService(
+          player: () => _localPlayer,
+          outputDelayMs: () => _outputDelayMs(_now?.deviceId),
+          discovery: BonjourDiscovery(),
+          systemVolume: SystemVolume(),
+          onActive: _setHostActivity,
+          log: log)
+      : null;
+  late final TogetherController? _together = _ownsServices && Platform.isMacOS
+      ? TogetherController(log: log, isPlaying: _localPlayerIsPlaying)
+      : null;
+  late final AutoplayController? _autoplay = _ownsServices &&
+          (Platform.isMacOS || Platform.isIOS)
+      ? AutoplayController(
+          player: () => _source == MusicSource.appleMusic ? _localPlayer : null,
+          log: log)
+      : null;
+
+  /// Asked directly: [_now] is not refreshed while the window is hidden.
+  Future<bool> _localPlayerIsPlaying() async =>
+      (await _localPlayer?.nowPlaying())?.isPlaying ?? false;
+
+  Future<void> _setHostActivity(bool active) async {
+    try {
+      await musicKitChannel.invokeMethod('hostActivity', {'active': active});
+    } on Exception catch (e) {
+      log('host activity: $e');
+    }
+  }
+
+  /// Quitting must not leave the speakers silent or services behind.
+  Future<AppExitResponse> _onExit() async {
+    await _together?.shutDown();
+    return AppExitResponse.exit;
+  }
+
   NowPlaying? get _now => _playback.now;
   MusicAccount? get _profile => _playback.profile;
   bool get _canControl => _playback.canControl;
@@ -205,7 +271,8 @@ class _LyricsScreenState extends State<LyricsScreen>
   void initState() {
     super.initState();
     widget.settings.addListener(_onSettings);
-    _lifecycle = AppLifecycleListener(onHide: _onHidden, onShow: _onShown);
+    _lifecycle = AppLifecycleListener(
+        onHide: _onHidden, onShow: _onShown, onExitRequested: _onExit);
     // Global key handler: unlike Shortcuts widgets it doesn't depend on
     // keyboard focus, which panel buttons/sliders/tabs take away when clicked.
     HardwareKeyboard.instance.addHandler(_onKey);
@@ -228,6 +295,10 @@ class _LyricsScreenState extends State<LyricsScreen>
     _playback.addListener(_onPlayback);
     unawaited(_initializeAudioSync());
     _sources.restore();
+    for (final restore
+        in [_host?.restore, _together?.restore, _autoplay?.restore].nonNulls) {
+      unawaited(restore().catchError((Object e) => log('restore: $e')));
+    }
   }
 
   Future<void> _initializeAudioSync() async {
@@ -250,7 +321,13 @@ class _LyricsScreenState extends State<LyricsScreen>
     try {
       await showDialog<void>(
           context: context,
-          builder: (_) => DevicesScreen(backend: backend, sources: _sources));
+          builder: (_) => DevicesScreen(
+              backend: backend,
+              sources: _sources,
+              playerSection: _autoplay == null
+                  ? null
+                  : PlayerSection(
+                      autoplay: _autoplay, host: _host, together: _together)));
     } finally {
       _devicesOpen = false;
       if (mounted && _phase == ConnectionPhase.running) {
@@ -604,6 +681,9 @@ class _LyricsScreenState extends State<LyricsScreen>
     if (_isDesktop) windowManager.removeListener(this);
     _sources.removeListener(_onSourceState);
     _playback.removeListener(_onPlayback);
+    _host?.dispose();
+    _together?.dispose();
+    _autoplay?.dispose();
     _playback.dispose();
     _audioSync?.dispose();
     _sources.dispose();
@@ -672,9 +752,14 @@ class _LyricsScreenState extends State<LyricsScreen>
                   onToggleLike:
                       _player is FavoritesClient ? _playback.toggleLike : null,
                   canSetVolume: _player is VolumeClient,
-                  controlHint: _source == MusicSource.spotify
-                      ? 'Playback controls require Spotify Premium.'
-                      : 'An Apple Music subscription is required for catalog playback.',
+                  controlHint: switch (_source) {
+                    MusicSource.spotify =>
+                      'Playback controls require Spotify Premium.',
+                    MusicSource.remote =>
+                      'The other device’s music account does not allow control.',
+                    _ =>
+                      'An Apple Music subscription is required for catalog playback.',
+                  },
                   onSearch: _player is SearchClient ? _openCatalog : null,
                   error: _playback.controlError,
                   canControl: _canControl,
@@ -700,6 +785,27 @@ class _LyricsScreenState extends State<LyricsScreen>
                   recent: _playback.recent,
                   onPlayUpNext: _playback.playUpNext,
                   onPlayRecent: _playback.playRecent,
+                  onRemoveUpNext:
+                      _playback.canEditQueue ? _playback.removeUpNext : null,
+                  onMoveUpNext:
+                      _playback.canEditQueue ? _playback.moveUpNext : null,
+                ),
+              ),
+            if (_player case final RemoteClient remote
+                when _phase == ConnectionPhase.running)
+              Positioned(
+                left: 24,
+                right: 24,
+                top: 24,
+                child: IgnorePointer(
+                  child: SafeArea(
+                    child: ValueListenableBuilder(
+                      valueListenable: remote.problem,
+                      builder: (_, problem, __) => Text(problem ?? '',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Color(0xFFFFB4A9))),
+                    ),
+                  ),
                 ),
               ),
             // Settings overlay, above everything (fades in and out).
@@ -795,14 +901,17 @@ class _LyricsScreenState extends State<LyricsScreen>
                                 false,
                         busy: _changingSource),
                     const SizedBox(height: 24),
-                    SoftTextButton(
-                        label: _changingSource
-                            ? 'Connecting…'
-                            : 'Connect ${_source.serviceName}',
-                        icon: Icons.login_rounded,
-                        onTap: _player.isConfigured && !_changingSource
-                            ? _login
-                            : null),
+                    if (_player case final RemoteClient remote)
+                      JoinHost(client: remote, onJoined: _login)
+                    else
+                      SoftTextButton(
+                          label: _changingSource
+                              ? 'Connecting…'
+                              : 'Connect ${_source.serviceName}',
+                          icon: Icons.login_rounded,
+                          onTap: _player.isConfigured && !_changingSource
+                              ? _login
+                              : null),
                     if (_sources.canCancelLogin)
                       SoftTextButton(
                           label: 'Cancel connection',
@@ -832,7 +941,11 @@ class _LyricsScreenState extends State<LyricsScreen>
           return Center(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(
-                'Play a song ${_source == MusicSource.appleMusic ? "here" : "in ${_source.serviceName}"}.',
+                switch (_source) {
+                  MusicSource.appleMusic => 'Play a song here.',
+                  MusicSource.remote => 'Play a song on the other device.',
+                  _ => 'Play a song in ${_source.serviceName}.',
+                },
                 style: const TextStyle(color: Colors.white54)),
             if (_player is SearchClient)
               SoftTextButton(
