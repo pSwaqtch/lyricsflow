@@ -4,6 +4,7 @@ import Foundation
 import FlutterMacOS
 #else
 import Flutter
+import UIKit
 #endif
 
 @MainActor
@@ -52,6 +53,31 @@ public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPl
         default: return .none
         }
     }
+    #else
+    private var speaker: SyncedSpeaker?
+
+    /// Playing along with another device. Nil means not handled here.
+    private func hostCall(_ call: FlutterMethodCall) throws -> Any?? {
+        let arguments = call.arguments as? [String: Any] ?? [:]
+        switch call.method {
+        case "speakerStart":
+            guard let host = arguments["host"] as? String, let name = arguments["name"] as? String else {
+                throw PlaybackFailure.invalidArgument
+            }
+            speaker?.stop()
+            let id = UIDevice.current.identifierForVendor?.uuidString ?? name
+            let created = SyncedSpeaker(host: host, port: 1704, id: id, name: name)
+            try created.start()
+            speaker = created
+            return .some(nil)
+        case "speakerConnected": return speaker?.status().connected ?? false
+        case "speakerStop":
+            speaker?.stop()
+            speaker = nil
+            return .some(nil)
+        default: return .none
+        }
+    }
     #endif
 
     public nonisolated static func register(with registrar: FlutterPluginRegistrar) {
@@ -84,7 +110,6 @@ public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPl
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        #if os(macOS)
         do {
             if let handled = try hostCall(call) {
                 result(handled)
@@ -94,7 +119,6 @@ public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPl
             result(FlutterError(code: "host_error", message: error.localizedDescription, details: nil))
             return
         }
-        #endif
         guard let arguments = call.arguments as? [String: Any], let mode = arguments["mode"] as? String else {
             result(FlutterError(code: "invalid_argument", message: "Missing Apple Music playback mode.", details: nil))
             return

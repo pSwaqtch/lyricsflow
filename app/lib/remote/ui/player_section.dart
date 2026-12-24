@@ -6,27 +6,50 @@ import 'package:flutter/material.dart';
 
 import '../../audio_sync/ui/section_widgets.dart';
 import '../../suggestions/autoplay.dart';
+import '../../together/speaker_here.dart';
 import '../../together/together_controller.dart';
 import '../host_service.dart';
 
 class PlayerSection extends StatelessWidget {
   const PlayerSection(
-      {super.key, required this.autoplay, this.host, this.together});
+      {super.key,
+      required this.autoplay,
+      this.host,
+      this.together,
+      this.speaker});
   final AutoplayController autoplay;
 
   /// Null where this device can't share its player or drive more speakers.
   final HostService? host;
   final TogetherController? together;
 
+  /// Null where this device can't play another one's sound.
+  final SpeakerHere? speaker;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: Listenable.merge([autoplay, host, together]),
+      listenable: Listenable.merge([autoplay, host, together, speaker]),
       builder: (context, _) =>
           ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+            if (speaker case final speaker? when speaker.available)
+              ..._playHere(speaker),
             if (host case final host?) ..._sharing(host),
             if (together case final together?) ..._speakers(together),
             _KeepPlaying(autoplay: autoplay),
           ]));
+
+  List<Widget> _playHere(SpeakerHere speaker) => [
+        DevicesHeading('Play on this iPhone too',
+            detail: 'Plays in sync with the device you joined. Set how loud '
+                'with this iPhone’s own volume buttons.',
+            action: Switch(
+                value: speaker.on,
+                onChanged: speaker.busy ? null : speaker.setOn)),
+        if (speaker.error != null) DevicesNotice(speaker.error!, error: true),
+        if (speaker.busy || (speaker.on && !speaker.connected))
+          const DevicesNotice('Connecting…'),
+        const Divider(color: Colors.white12),
+      ];
 
   List<Widget> _sharing(HostService host) {
     final code = host.pairingCode;

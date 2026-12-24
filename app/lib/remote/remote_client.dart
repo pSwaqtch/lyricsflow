@@ -214,6 +214,17 @@ class RemoteClient
             _read(() => jsonBool(jsonObject(result)['canControl'])));
   }
 
+  /// Has the host send its sound to other speakers, or explains why it can't.
+  Future<void> startSpeakers() async {
+    final result =
+        await _call('speakers', args: {'on': true}, timeout: _slowTimeout);
+    final state = _read(() => jsonObject(result));
+    if (state['phase'] != 'on') {
+      throw MusicControlException(state['message'] as String? ??
+          'The other device is still starting its speakers. Try again.');
+    }
+  }
+
   @override
   Future<void> play() => _call('play');
   @override

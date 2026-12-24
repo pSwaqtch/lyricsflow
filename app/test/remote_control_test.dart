@@ -2,7 +2,9 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:lyricsflow/playback/music_client.dart';
@@ -11,6 +13,8 @@ import 'package:lyricsflow/remote/host_service.dart';
 import 'package:lyricsflow/remote/protocol.dart';
 import 'package:lyricsflow/remote/remote_client.dart';
 import 'package:lyricsflow/remote/ui/join_host.dart';
+import 'package:lyricsflow/together/speaker_here.dart';
+import 'package:lyricsflow_musickit/lyricsflow_musickit.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/remote_fakes.dart';
@@ -23,6 +27,7 @@ void main() {
   MusicClient? player;
   var delay = 0;
   final speakerCalls = <bool?>[];
+  Map<String, Object?> speakerState = {'phase': 'on'};
   var now = DateTime(2026);
 
   int port() => Uri.parse(host.webAddresses.first).port;
@@ -53,7 +58,7 @@ void main() {
         clock: () => now,
         speakers: (on) async {
           speakerCalls.add(on);
-          return {'phase': 'on'};
+          return speakerState;
         },
         fetchLyrics: (_) async => const []);
     await host.setEnabled(true);
@@ -197,6 +202,35 @@ void main() {
     });
     await call(token, null);
     expect(speakerCalls, [true, null]);
+  });
+
+  test('a phone plays along only once the host sends its sound', () async {
+    final native = <MethodCall>[];
+    final messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    HttpOverrides.global = null; // the binding blocks real connections
+    messenger.setMockMethodCallHandler(musicKitChannel, (call) async {
+      native.add(call);
+      return null;
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(musicKitChannel, null));
+    addTearDown(() => speakerState = {'phase': 'on'});
+    await join();
+    final speaker = SpeakerHere(joined: () => remote, deviceName: 'Test phone');
+    addTearDown(speaker.dispose);
+    speakerState = {'phase': 'off', 'message': 'No permission.'};
+    await speaker.setOn(true);
+    expect((speaker.on, speaker.error), (false, 'No permission.'));
+    expect(native, isEmpty);
+
+    speakerState = {'phase': 'on'};
+    await speaker.setOn(true);
+    expect((speaker.on, speaker.error), (true, null));
+    expect(
+        native.single.arguments, {'host': '127.0.0.1', 'name': 'Test phone'});
+    await speaker.setOn(false);
+    expect(native.last.method, 'speakerStop');
   });
 
   test('bad requests are refused without failing', () async {

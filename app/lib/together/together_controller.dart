@@ -69,7 +69,7 @@ String renderTogetherConfig({required String dataDir, required int rate}) => '''
 [stream]
 source = tcp://127.0.0.1:$_sourcePort?name=Mac&mode=server&sampleformat=$rate:16:2
 buffer = $togetherBufferMs
-codec = flac
+codec = pcm
 
 [http]
 enabled = true

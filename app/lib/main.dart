@@ -37,6 +37,7 @@ import 'remote/system_volume.dart';
 import 'remote/ui/join_host.dart';
 import 'remote/ui/player_section.dart';
 import 'suggestions/autoplay.dart';
+import 'together/speaker_here.dart';
 import 'together/together_controller.dart';
 
 final _isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
@@ -226,6 +227,14 @@ class _LyricsScreenState extends State<LyricsScreen>
   late final TogetherController? _together = _ownsServices && Platform.isMacOS
       ? TogetherController(log: log, isPlaying: _localPlayerIsPlaying)
       : null;
+  late final SpeakerHere? _speakerHere = _ownsServices && Platform.isIOS
+      ? SpeakerHere(
+          joined: () => switch (_player) {
+                final RemoteClient remote => remote,
+                _ => null,
+              },
+          deviceName: thisDeviceName())
+      : null;
   late final AutoplayController? _autoplay = _ownsServices &&
           (Platform.isMacOS || Platform.isIOS)
       ? AutoplayController(
@@ -328,7 +337,10 @@ class _LyricsScreenState extends State<LyricsScreen>
               playerSection: _autoplay == null
                   ? null
                   : PlayerSection(
-                      autoplay: _autoplay, host: _host, together: _together)));
+                      autoplay: _autoplay,
+                      host: _host,
+                      together: _together,
+                      speaker: _speakerHere)));
     } finally {
       _devicesOpen = false;
       if (mounted && _phase == ConnectionPhase.running) {
@@ -684,6 +696,7 @@ class _LyricsScreenState extends State<LyricsScreen>
     _playback.removeListener(_onPlayback);
     _host?.dispose();
     _together?.dispose();
+    _speakerHere?.dispose();
     _autoplay?.dispose();
     _playback.dispose();
     _audioSync?.dispose();
