@@ -28,6 +28,10 @@ final class MusicKitSession: PlaybackSession {
     #endif
     /// Playlists and albums from the last [collections] call, so one can be started by id.
     private var playableCollections: [String: any PlayableMusicItem] = [:]
+    /// Catalog artwork by song, for songs whose own artwork only MusicKit can load.
+    private var catalogArtwork: [MusicItemID: Artwork] = [:]
+    private var artworkRequested: Set<MusicItemID> = []
+    private var artworkPending: [MusicItemID] = []
     private let historyLimit = 30
     private let searchLimit = 25
     private let millisecondsPerSecond = 1000.0
@@ -67,7 +71,7 @@ final class MusicKitSession: PlaybackSession {
             history.insert(song, at: 0)
             history = Array(history.prefix(historyLimit))
         }
-        var data = songMetadata(song)
+        var data = metadata(song)
         data["progressMs"] = Int(max(0, player.playbackTime) * millisecondsPerSecond)
         data["isPlaying"] = player.state.playbackStatus == .playing
         return data
@@ -92,7 +96,7 @@ final class MusicKitSession: PlaybackSession {
             }
             var request = MusicCatalogSearchRequest(term: term, types: [Song.self])
             request.limit = searchLimit
-            return try await request.response().songs.map(songMetadata)
+            return try await request.response().songs.map(metadata)
         case "playTrack":
             guard (try await MusicSubscription.current).canPlayCatalogContent else { throw PlaybackFailure.subscription }
             let song = try await catalogSong(arguments)
@@ -110,7 +114,7 @@ final class MusicKitSession: PlaybackSession {
                   let index = entries.firstIndex(where: { $0.id == current.id }) else { return [] }
             return entries.dropFirst(index + 1).compactMap { entry -> [String: Any]? in
                 guard case .song(let song) = entry.item else { return nil }
-                var data = songMetadata(song)
+                var data = metadata(song)
                 data["queueId"] = entry.id
                 return data
             }
@@ -158,7 +162,7 @@ final class MusicKitSession: PlaybackSession {
             default: throw PlaybackFailure.unavailable("That playlist is no longer available. Reload the list.")
             }
             try await player.play()
-        case "recent": return history.map(songMetadata)
+        case "recent": return history.map(metadata)
         case "skip":
             guard let count = arguments["count"] as? Int, count > 0, count <= searchLimit else {
                 throw PlaybackFailure.invalidArgument
@@ -167,6 +171,30 @@ final class MusicKitSession: PlaybackSession {
         default: throw PlaybackFailure.unavailable("Unsupported Apple Music operation: \(name)")
         }
         return nil
+    }
+
+    /// Song details whose cover any app or browser can load. Queued songs only carry a
+    /// "musicKit:" cover, so theirs is looked up and appears in a later call.
+    private func metadata(_ song: Song) -> [String: Any] {
+        var data = songMetadata(song)
+        if song.artwork?.url(width: 300, height: 300)?.scheme == "https" { return data }
+        let artwork = catalogArtwork[song.id]
+        data["artUrl"] = artwork?.url(width: 300, height: 300)?.absoluteString
+        data["coverUrl"] = artwork?.url(width: 600, height: 600)?.absoluteString
+        if artworkRequested.insert(song.id).inserted {
+            // The task starts once the caller has gone through its whole list.
+            if artworkPending.isEmpty { Task { await loadCatalogArtwork() } }
+            artworkPending.append(song.id)
+        }
+        return data
+    }
+
+    private func loadCatalogArtwork() async {
+        let ids = artworkPending
+        artworkPending = []
+        let request = MusicCatalogResourceRequest<Song>(matching: \.id, memberOf: ids)
+        guard let songs = try? await request.response().items else { return }
+        for song in songs { catalogArtwork[song.id] = song.artwork }
     }
 
     private func requireOwnQueue() throws {

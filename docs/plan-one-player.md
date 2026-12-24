@@ -25,13 +25,10 @@ see live lyrics everywhere, and add more speakers when wanted.
 ## Phase 0: Apple account and signing
 
 - [x] iOS project points at Krupal Virani's team.
-- [ ] Confirm Xcode shows the paid membership. On 2026-12-24 its saved data still
-      listed this team as a free Personal Team. Refresh the account in Xcode; if the
-      paid team has a different ID, update the project and `CLAUDE.md`.
-- [ ] Register `com.krupalvirani.lyricsflow` under this team and enable the
-      **MusicKit** App Service. If another team already holds the ID, release it
-      there or choose a new one.
-- [ ] Sign the macOS app with the same team (it is ad-hoc signed today).
+- [x] Confirm the paid membership: team `8BV78P6RQ7` gets one-year profiles.
+- [x] Register `com.krupalvirani.lyricsflow` under this team with the **MusicKit**
+      App Service.
+- [x] Sign the macOS app with the same team.
 
 **Done when:** `codesign -dv` shows the right team on the Mac and iPhone builds, and
 an Apple Music search plays a full song in Lyricsflow on the Mac.
