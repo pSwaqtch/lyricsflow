@@ -1,5 +1,5 @@
 // Captures everything the Mac plays, except one process, and streams it as 16-bit PCM to a
-// local TCP port. While captured, that audio is muted at the speakers; macOS restores it as
+// local pipe. While captured, that audio is muted at the speakers; macOS restores it as
 // soon as the capture ends, including when this app quits unexpectedly.
 #if os(macOS)
 import AVFAudio
@@ -46,35 +46,32 @@ func defaultOutputSampleRate() throws -> Int {
 }
 
 /// Written only from the audio queue; read from the main actor for status.
+///
+/// The server reads at playing speed, so sound it once fell behind on would wait in the pipe, and
+/// delay everything after it, for good. A pipe tells how much is waiting, so that can be trimmed.
 private final class PCMWriter: @unchecked Sendable {
-    private let socket: Int32
+    private static let frameSize = 4
+    private static let bytesWaiting: UInt = 0x4004_667F // FIONREAD, a C macro Swift cannot import
+    private let pipe: Int32
+    private let trimAbove: Int, dropAbove: Int // bytes waiting
     private let lock = NSLock()
     private var heard = false
     private var broken = false
+    private var dropping = false
+    private var sounding = false
+    private var silentCallbacks = 0
+    private let onSound: @Sendable (Bool) -> Void
     private var samples: [Int16] = []
+    private var unsent: [UInt8] = []
 
-    init(port: UInt16) throws {
-        socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        guard socket >= 0 else { throw CaptureFailure.connection(errno) }
-        var noSignal: Int32 = 1
-        setsockopt(socket, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
-        // A stalled server must not block the audio queue, or stopping would hang.
-        var limit = timeval(tv_sec: 1, tv_usec: 0)
-        setsockopt(socket, SOL_SOCKET, SO_SNDTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
-        var target = sockaddr_in()
-        target.sin_family = sa_family_t(AF_INET)
-        target.sin_port = port.bigEndian
-        target.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let connected = withUnsafePointer(to: &target) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.connect(socket, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
-            }
-        }
-        guard connected == 0 else {
-            let code = errno
-            Darwin.close(socket)
-            throw CaptureFailure.connection(code)
-        }
+    /// [onSound] hears when sound starts and stops.
+    init(path: String, rate: Int, onSound: @escaping @Sendable (Bool) -> Void) throws {
+        self.onSound = onSound
+        trimAbove = rate * Self.frameSize * 40 / 1000
+        dropAbove = rate * Self.frameSize * 100 / 1000
+        // Also open for reading, so that writing never fails while the server reopens its end.
+        pipe = open(path, O_RDWR | O_NONBLOCK)
+        guard pipe >= 0 else { throw CaptureFailure.connection(errno) }
     }
 
     /// Whether any sound arrived since the last call, and whether the stream still works.
@@ -101,18 +98,25 @@ private final class PCMWriter: @unchecked Sendable {
             samples[frame * 2] = Int16(max(-1, min(1, l)) * Float32(Int16.max))
             samples[frame * 2 + 1] = Int16(max(-1, min(1, r)) * Float32(Int16.max))
         }
-        lock.lock()
-        let usable = !broken
-        lock.unlock()
-        guard usable else { return }
-        let sent = samples.withUnsafeBytes { bytes -> Bool in
-            var offset = 0
-            while offset < bytes.count {
-                let count = Darwin.send(socket, bytes.baseAddress! + offset, bytes.count - offset, 0)
-                if count <= 0 { return false }
-                offset += count
-            }
-            return true
+        // One silent callback can be part of the music.
+        silentCallbacks = audible ? 0 : silentCallbacks + 1
+        if audible != sounding, audible || silentCallbacks >= 2 {
+            sounding = audible
+            onSound(audible)
+        }
+        var inPipe: Int32 = 0
+        var sent = ioctl(pipe, Self.bytesWaiting, &inPipe) == 0
+        let waiting = Int(inPipe) + unsent.count
+        if waiting > dropAbove { dropping = true } else if waiting <= trimAbove { dropping = false }
+        if sent, !dropping {
+            // One frame less per callback is inaudible and slowly empties the pipe.
+            let skipped = waiting > trimAbove ? Self.frameSize : 0
+            samples.withUnsafeBytes { unsent.append(contentsOf: $0.dropFirst(skipped)) }
+        }
+        // Whatever doesn't fit goes first next time, so that frames are never cut apart.
+        if !unsent.isEmpty {
+            let count = Darwin.write(pipe, unsent, unsent.count)
+            if count > 0 { unsent.removeFirst(count) } else if errno != EAGAIN { sent = false }
         }
         lock.lock()
         heard = heard || audible
@@ -120,7 +124,7 @@ private final class PCMWriter: @unchecked Sendable {
         lock.unlock()
     }
 
-    deinit { Darwin.close(socket) }
+    deinit { Darwin.close(pipe) }
 }
 
 @available(macOS 14.4, *)
@@ -133,7 +137,7 @@ final class SystemAudioCapture {
     private let queue = DispatchQueue(label: "lyricsflow.capture", qos: .userInteractive)
 
     /// [excluding] is the Mac's own synced speaker; capturing it would feed back.
-    func start(excluding pid: pid_t, port: UInt16) throws {
+    func start(excluding pid: pid_t, pipe: String, onSound: @escaping @Sendable (Bool) -> Void) throws {
         stop()
         do {
             let receiver = try processObject(pid)
@@ -165,7 +169,7 @@ final class SystemAudioCapture {
             ]
             try check(AudioHardwareCreateAggregateDevice(device as CFDictionary, &aggregate), "capture device")
 
-            let writer = try PCMWriter(port: port)
+            let writer = try PCMWriter(path: pipe, rate: defaultOutputSampleRate(), onSound: onSound)
             self.writer = writer
             try check(AudioDeviceCreateIOProcIDWithBlock(&callback, aggregate, queue) { _, input, _, _, _ in
                 writer.write(input)

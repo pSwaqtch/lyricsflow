@@ -7,9 +7,25 @@ import 'package:lyricsflow/together/together_controller.dart';
 void main() {
   test('the server takes captured sound at the Mac’s own rate, locally', () {
     final config = renderTogetherConfig(dataDir: '/data', rate: 44100);
-    expect(config, contains('tcp://127.0.0.1:'));
+    expect(config, contains('pipe:///data/sound.pipe'));
     expect(config, contains('sampleformat=44100:16:2'));
     expect(config, contains('buffer = $togetherBufferMs'));
+  });
+
+  test('pausing leaves speakers alone that the user muted', () {
+    expect(
+        unmutedGroups({
+          'result': {
+            'server': {
+              'groups': [
+                {'id': 'a', 'muted': false},
+                {'id': 'b', 'muted': true}
+              ]
+            }
+          }
+        }),
+        ['a']);
+    expect(unmutedGroups({'error': 'x'}), isEmpty);
   });
 
   test('only other connected speakers are extra', () {

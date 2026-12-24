@@ -13,6 +13,7 @@ public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPl
     #if os(macOS)
     private var capture: Any? // SystemAudioCapture; stored untyped for macOS 12
     private var activity: NSObjectProtocol?
+    private var channel: FlutterMethodChannel?
 
     /// Host duties that belong to the Mac rather than to one player. Nil means not handled here.
     private func hostCall(_ call: FlutterMethodCall) throws -> Any?? {
@@ -35,11 +36,13 @@ public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPl
             return try defaultOutputSampleRate()
         case "captureStart":
             guard #available(macOS 14.4, *) else { throw CaptureFailure.unsupported }
-            guard let pid = arguments["excludePid"] as? Int, let port = arguments["port"] as? Int,
-                  let checkedPort = UInt16(exactly: port) else { throw PlaybackFailure.invalidArgument }
+            guard let pid = arguments["excludePid"] as? Int,
+                  let pipe = arguments["pipe"] as? String else { throw PlaybackFailure.invalidArgument }
             let session = capture as? SystemAudioCapture ?? SystemAudioCapture()
             capture = session
-            try session.start(excluding: pid_t(pid), port: checkedPort)
+            try session.start(excluding: pid_t(pid), pipe: pipe) { [weak self] on in
+                DispatchQueue.main.async { self?.channel?.invokeMethod("soundChanged", arguments: on) }
+            }
             return .some(nil)
         case "captureStatus":
             guard #available(macOS 14.4, *), let session = capture as? SystemAudioCapture else {
@@ -90,7 +93,11 @@ public final class LyricsflowMusicKitPlugin: NSObject, @preconcurrency FlutterPl
             let messenger = registrar.messenger()
             #endif
             let channel = FlutterMethodChannel(name: "lyricsflow/musickit", binaryMessenger: messenger)
-            registrar.addMethodCallDelegate(LyricsflowMusicKitPlugin(), channel: channel)
+            let plugin = LyricsflowMusicKitPlugin()
+            #if os(macOS)
+            plugin.channel = channel
+            #endif
+            registrar.addMethodCallDelegate(plugin, channel: channel)
         }
     }
 
